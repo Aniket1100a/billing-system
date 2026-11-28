@@ -1,0 +1,103 @@
+from django.db.models import Q
+from rest_framework import viewsets
+from rest_framework.decorators import action
+from rest_framework.response import Response
+
+from .models import Customer, Bill, Payment
+from .serializers import CustomerSerializer, BillSerializer
+
+class CustomerViewSet(viewsets.ModelViewSet):
+    """Customers are never deleted (their bills and ledger must stay intact)."""
+
+    serializer_class = CustomerSerializer
+    http_method_names = ["get", "post", "put", "patch", "head", "options"]
+
+    def get_queryset(self):
+        qs = Customer.objects.all()
+        params = self.request.query_params
+        if search := params.get("search", "").strip():
+            qs = qs.filter(Q(name__icontains=search) | Q(phone__icontains=search))
+        if params.get("with_dues") == "1":
+            qs = qs.filter(current_due_balance__gt=0).order_by("-current_due_balance")
+            return qs
+        return qs.order_by("name")
+
+    @action(detail=True, methods=["get"])
+    def ledger(self, request, pk=None):
+        customer = self.get_object()
+
+        # Get bills
+        bills = Bill.objects.filter(customer=customer).order_by("-created_at")
+
+        # Get payments
+        payments = Payment.objects.filter(customer=customer).order_by("-created_at")
+
+        # We'll merge them into a single timeline sorted by date
+        transactions = []
+
+        for bill in bills:
+            transactions.append({
+                "id": f"bill_{bill.id}",
+                "date": bill.created_at,
+                "type": "BILL",
+                "reference": bill.bill_number,
+                "amount": float(bill.grand_total),
+                "paid": float(bill.paid_total),
+                "due": float(bill.due_total),
+                "is_credit": False, # Debits customer (they owe us)
+                "note": bill.note
+            })
+
+        for payment in payments:
+            transactions.append({
+                "id": f"pay_{payment.id}",
+                "date": payment.created_at,
+                "type": "PAYMENT",
+                "reference": payment.mode,
+                "amount": float(payment.amount),
+                "is_credit": True, # Credits customer (reduces their due)
+                "note": payment.note,
+                # If a payment is linked exactly to one bill (e.g. advance), attach it
+                "bill_ref": payment.allocations.first().bill.bill_number if payment.allocations.count() == 1 else None
+            })
+
+        # Sort by date descending
+        transactions.sort(key=lambda x: x["date"], reverse=True)
+
+        return Response({
+            "customer": CustomerSerializer(customer).data,
+            "transactions": transactions
+        })
+
+class BillViewSet(viewsets.ModelViewSet):
+    serializer_class = BillSerializer
+    http_method_names = ["get", "post", "put", "patch", "head", "options"]
+
+    def get_queryset(self):
+        qs = Bill.objects.select_related("customer").prefetch_related("items__product")
+        if customer := self.request.query_params.get("customer"):
+            qs = qs.filter(customer_id=customer)
+        return qs.order_by("-created_at", "-id")
+
+from .serializers import PaymentSerializer
+class PaymentViewSet(viewsets.ModelViewSet):
+    serializer_class = PaymentSerializer
+    http_method_names = ["get", "post", "head", "options"]
+
+    def get_queryset(self):
+        qs = Payment.objects.select_related("customer")
+        if customer := self.request.query_params.get("customer"):
+            qs = qs.filter(customer_id=customer)
+        return qs.order_by("-created_at", "-id")
+
+from .models import SalesReturn
+from .serializers import SalesReturnSerializer
+class SalesReturnViewSet(viewsets.ModelViewSet):
+    serializer_class = SalesReturnSerializer
+    http_method_names = ["get", "post", "head", "options"]
+
+    def get_queryset(self):
+        qs = SalesReturn.objects.select_related("customer", "bill").prefetch_related("items__product")
+        if customer := self.request.query_params.get("customer"):
+            qs = qs.filter(customer_id=customer)
+        return qs.order_by("-created_at", "-id")
