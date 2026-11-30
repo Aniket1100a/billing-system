@@ -101,3 +101,38 @@ class SalesReturnViewSet(viewsets.ModelViewSet):
         if customer := self.request.query_params.get("customer"):
             qs = qs.filter(customer_id=customer)
         return qs.order_by("-created_at", "-id")
+
+from django.db.models import Sum, F, ExpressionWrapper, DecimalField
+from django.utils import timezone
+from rest_framework.views import APIView
+from rest_framework.permissions import IsAuthenticated
+from apps.inventory.models import Supplier, Product
+
+class HomeSummaryView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        today = timezone.now().date()
+        this_month_start = today.replace(day=1)
+
+        today_sales = Bill.objects.filter(created_at__date=today, status="ACTIVE").aggregate(total=Sum('subtotal'))['total'] or 0
+        month_sales = Bill.objects.filter(created_at__date__gte=this_month_start, status="ACTIVE").aggregate(total=Sum('subtotal'))['total'] or 0
+        customer_dues = Customer.objects.aggregate(total=Sum('current_due_balance'))['total'] or 0
+        supplier_dues = Supplier.objects.aggregate(total=Sum('current_due_balance'))['total'] or 0
+
+        stock_value = Product.objects.filter(is_active=True).aggregate(
+            val=Sum(
+                ExpressionWrapper(
+                    F('current_stock_base_units') * F('current_wac'),
+                    output_field=DecimalField()
+                )
+            )
+        )['val'] or 0
+
+        return Response({
+            "today_sales": float(today_sales),
+            "month_sales": float(month_sales),
+            "customer_dues": float(customer_dues),
+            "supplier_dues": float(supplier_dues),
+            "stock_value": float(stock_value)
+        })

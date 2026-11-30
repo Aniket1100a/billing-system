@@ -1,4 +1,4 @@
-import { AlertTriangle, BarChart3, Lock, PackagePlus, ReceiptText, Users, ChevronRight, Wallet } from 'lucide-react'
+import { AlertTriangle, BarChart3, Lock, PackagePlus, ReceiptText, Users, ChevronRight, Wallet, IndianRupee, TrendingUp, Truck, Package } from 'lucide-react'
 import type { ComponentType } from 'react'
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
@@ -6,6 +6,14 @@ import { api } from '../api'
 import type { Product, Customer, Page } from '../api'
 import { useAuth } from '../auth'
 import { PageHeader, Card, Badge } from '../components/ui'
+
+interface HomeSummary {
+  today_sales: number
+  month_sales: number
+  customer_dues: number
+  supplier_dues: number
+  stock_value: number
+}
 
 interface BigButton {
   to: string
@@ -27,12 +35,16 @@ export default function HomePage() {
   const { user } = useAuth()
   const [low, setLow] = useState<Product[]>([])
   const [dues, setDues] = useState<Customer[]>([])
+  const [summary, setSummary] = useState<HomeSummary | null>(null)
 
   useEffect(() => {
     api<Product[]>('/inventory/products/low-stock/').then(setLow).catch(() => setLow([]))
     api<Page<Customer>>('/billing/customers/?with_dues=1')
       .then((res) => setDues(res.results.slice(0, 5)))
       .catch(() => setDues([]))
+    api<HomeSummary>('/billing/home-summary/')
+      .then(setSummary)
+      .catch(() => {})
   }, [])
 
   const buttons = BUTTONS.filter((b) => !b.ownerOnly || user?.role === 'OWNER')
@@ -64,6 +76,40 @@ export default function HomePage() {
             )}
           </Link>
         ))}
+      </div>
+
+      {/* 5 Summary KPI Cards */}
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 px-4 md:px-6 my-4">
+        <MetricSummaryCard
+          label="Today's Sales"
+          value={`₹${summary?.today_sales.toFixed(2) || '0.00'}`}
+          color="text-emerald-600 bg-emerald-50 border-emerald-100"
+          icon={<IndianRupee size={18} />}
+        />
+        <MetricSummaryCard
+          label="Month Sales"
+          value={`₹${summary?.month_sales.toFixed(2) || '0.00'}`}
+          color="text-blue-600 bg-blue-50 border-blue-100"
+          icon={<TrendingUp size={18} />}
+        />
+        <MetricSummaryCard
+          label="Customer Dues"
+          value={`₹${summary?.customer_dues.toFixed(2) || '0.00'}`}
+          color="text-amber-600 bg-amber-50 border-amber-100"
+          icon={<Users size={18} />}
+        />
+        <MetricSummaryCard
+          label="Supplier Dues"
+          value={`₹${summary?.supplier_dues.toFixed(2) || '0.00'}`}
+          color="text-red-600 bg-red-50 border-red-100"
+          icon={<Truck size={18} />}
+        />
+        <MetricSummaryCard
+          label="Stock Valuation"
+          value={`₹${summary?.stock_value.toFixed(2) || '0.00'}`}
+          color="text-sky-600 bg-sky-50 border-sky-100"
+          icon={<Package size={18} />}
+        />
       </div>
 
       <div className="px-4 mt-5 md:px-6 mb-6">
@@ -158,5 +204,17 @@ export default function HomePage() {
         </div>
       </div>
     </div>
+  )
+}
+
+function MetricSummaryCard({ label, value, color, icon }: { label: string; value: string; color: string; icon: any }) {
+  return (
+    <Card className="p-3.5 shadow-sm border border-slate-200/80">
+      <div className="flex items-center justify-between mb-1.5">
+        <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">{label}</span>
+        <div className={`p-1.5 rounded-lg border ${color}`}>{icon}</div>
+      </div>
+      <p className="text-lg font-bold text-slate-900 tracking-tight">{value}</p>
+    </Card>
   )
 }
