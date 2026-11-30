@@ -95,7 +95,15 @@ export default function BillView() {
             </table>
           </div>
 
-          <div className="flex justify-end">
+          <div className="flex justify-between items-end">
+            <div>
+              {bill.customer_total_due !== undefined && parseFloat(bill.customer_total_due) > 0 && (
+                <p className="text-base font-bold text-red-600 bg-red-50 px-3 py-1.5 rounded-lg border border-red-100">
+                  Pending Balance: ₹{parseFloat(bill.customer_total_due).toFixed(2)}
+                </p>
+              )}
+            </div>
+
             <div className="w-72 space-y-3 text-sm">
               <div className="flex justify-between text-slate-600">
                 <span>Subtotal:</span>
@@ -119,12 +127,6 @@ export default function BillView() {
                 <span>Balance Due:</span>
                 <span>₹{parseFloat(bill.due_total).toFixed(2)}</span>
               </div>
-              {bill.customer_total_due !== undefined && (
-                <div className="flex justify-between font-bold text-red-600 text-lg pt-3 border-t border-slate-200">
-                  <span>Pending Balance:</span>
-                  <span>₹{parseFloat(bill.customer_total_due).toFixed(2)}</span>
-                </div>
-              )}
             </div>
           </div>
 

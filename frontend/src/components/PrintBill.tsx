@@ -71,7 +71,15 @@ export function PrintBill({ bill, onClose }: { bill: any, onClose: () => void })
           </tbody>
         </table>
 
-        <div className="flex justify-end mb-8">
+        <div className="flex justify-between items-end mb-8">
+          <div className="pb-1">
+            {bill.customer_total_due !== undefined && parseFloat(bill.customer_total_due) > 0 && (
+              <p className="text-sm font-bold text-black">
+                Pending Balance: ₹{parseFloat(bill.customer_total_due).toFixed(2)}
+              </p>
+            )}
+          </div>
+
           <div className="w-64 space-y-2">
             <div className="flex justify-between text-sm">
               <span>Subtotal:</span>
@@ -95,12 +103,6 @@ export function PrintBill({ bill, onClose }: { bill: any, onClose: () => void })
               <span>Balance Due:</span>
               <span>₹{parseFloat(bill.due_total).toFixed(2)}</span>
             </div>
-            {bill.customer_total_due !== undefined && (
-              <div className="flex justify-between font-bold text-md pt-2 border-t border-dashed border-gray-400">
-                <span>Pending Balance:</span>
-                <span>₹{parseFloat(bill.customer_total_due).toFixed(2)}</span>
-              </div>
-            )}
           </div>
         </div>
 
