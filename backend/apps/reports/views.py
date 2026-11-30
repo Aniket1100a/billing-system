@@ -120,12 +120,12 @@ class DashboardAPIView(APIView):
         ]
 
         # 6. Recent Bills
-        recent = Bill.objects.filter(status="ACTIVE").order_by("-created_at")[:5]
+        recent = Bill.objects.filter(status="ACTIVE").select_related("customer").order_by("-created_at")[:5]
         recent_bills = [
             {
                 "id": b.id,
                 "bill_number": b.bill_number,
-                "customer_name": b.customer_name,
+                "customer_name": b.customer.name if b.customer else "Walk-in",
                 "grand_total": float(b.grand_total),
                 "due_total": float(b.due_total),
                 "created_at": b.created_at.strftime("%b %d, %I:%M %p")
