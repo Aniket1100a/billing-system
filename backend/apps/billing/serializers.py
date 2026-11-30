@@ -42,6 +42,7 @@ class BillItemSerializer(serializers.ModelSerializer):
 class BillSerializer(serializers.ModelSerializer):
     customer_name = serializers.CharField(source="customer.name", read_only=True)
     customer_phone = serializers.CharField(source="customer.phone", read_only=True)
+    customer_total_due = serializers.CharField(source="customer.current_due_balance", read_only=True)
     items = BillItemSerializer(many=True)
 
     # Adding payment mode support when a bill is paid during creation
@@ -50,7 +51,7 @@ class BillSerializer(serializers.ModelSerializer):
     class Meta:
         model = Bill
         fields = [
-            "id", "bill_number", "is_gst", "customer", "customer_name", "customer_phone",
+            "id", "bill_number", "is_gst", "customer", "customer_name", "customer_phone", "customer_total_due",
             "subtotal", "tax_total", "grand_total", "paid_total", "due_total",
             "status", "public_token", "note", "items", "created_at", "payment_mode"
         ]

@@ -119,6 +119,12 @@ export default function BillView() {
                 <span>Balance Due:</span>
                 <span>₹{parseFloat(bill.due_total).toFixed(2)}</span>
               </div>
+              {bill.customer_total_due !== undefined && (
+                <div className="flex justify-between font-bold text-red-600 text-lg pt-3 border-t border-slate-200">
+                  <span>Pending Balance:</span>
+                  <span>₹{parseFloat(bill.customer_total_due).toFixed(2)}</span>
+                </div>
+              )}
             </div>
           </div>
 

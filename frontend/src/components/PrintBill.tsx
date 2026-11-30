@@ -91,10 +91,16 @@ export function PrintBill({ bill, onClose }: { bill: any, onClose: () => void })
               <span>Amount Paid:</span>
               <span>₹{parseFloat(bill.paid_total).toFixed(2)}</span>
             </div>
-            <div className="flex justify-between font-bold text-md pt-2 border-t">
+            <div className="flex justify-between font-bold text-md pt-2 border-t border-black">
               <span>Balance Due:</span>
               <span>₹{parseFloat(bill.due_total).toFixed(2)}</span>
             </div>
+            {bill.customer_total_due !== undefined && (
+              <div className="flex justify-between font-bold text-md pt-2 border-t border-dashed border-gray-400">
+                <span>Pending Balance:</span>
+                <span>₹{parseFloat(bill.customer_total_due).toFixed(2)}</span>
+              </div>
+            )}
           </div>
         </div>
 
