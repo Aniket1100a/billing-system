@@ -12,7 +12,9 @@ interface DashboardData {
   profit: { today: number; month: number; total: number }
   dues: { customers: number; suppliers: number }
   stock_value: number
-  chart: { date: string; sales: number }[]
+  chart: { date: string; sales: number; profit: number }[]
+  top_products: { name: string; qty: number; revenue: number }[]
+  recent_bills: { id: number; bill_number: string; customer_name: string; grand_total: number; due_total: number; created_at: string }[]
 }
 
 export default function Reports() {
@@ -128,28 +130,117 @@ function ReportsDashboard() {
 
         </div>
 
-        {/* Chart area placeholder (using a simple CSS bar chart for now) */}
+        {/* 7-Day Performance Bar Chart */}
         {data?.chart && data.chart.length > 0 && (
           <Card className="p-6">
-            <h3 className="font-bold text-slate-700 mb-6">Sales - Last 7 Days</h3>
-            <div className="h-48 flex items-end justify-between gap-2">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between mb-6 gap-2">
+              <div>
+                <h3 className="font-bold text-slate-900 text-lg">Sales & Revenue - Last 7 Days</h3>
+                <p className="text-xs text-slate-500">Daily sales trend over the past week</p>
+              </div>
+              <div className="text-sm font-semibold text-slate-700 bg-slate-100 px-3 py-1.5 rounded-lg w-fit">
+                7-Day Total: <span className="text-blue-600 font-bold">₹{data.chart.reduce((sum, d) => sum + d.sales, 0).toFixed(2)}</span>
+              </div>
+            </div>
+
+            <div className="h-56 flex items-end justify-between gap-3 pt-6 pb-2 px-2 bg-slate-50/50 rounded-xl border border-slate-100">
               {data.chart.map((day, i) => {
-                const max = Math.max(...data.chart.map(d => d.sales), 1)
-                const height = `${(day.sales / max) * 100}%`
+                const maxSales = Math.max(...data.chart.map(d => d.sales), 1)
+                const pct = (day.sales / maxSales) * 100
+                const heightPct = day.sales > 0 ? `${Math.max(pct, 8)}%` : '6px'
+
                 return (
-                  <div key={i} className="flex-1 flex flex-col justify-end items-center gap-2 group">
-                    <div className="w-full bg-blue-100 rounded-t-sm relative transition-all group-hover:bg-blue-200" style={{ height }}>
-                      <div className="absolute -top-8 left-1/2 -translate-x-1/2 bg-slate-800 text-white text-[10px] py-1 px-2 rounded opacity-0 group-hover:opacity-100 transition-opacity">
-                        ₹{day.sales.toFixed(0)}
-                      </div>
+                  <div key={i} className="flex-1 flex flex-col justify-end items-center gap-2 group h-full relative">
+                    {/* Tooltip */}
+                    <div className="absolute -top-10 left-1/2 -translate-x-1/2 bg-slate-900 text-white text-[11px] py-1 px-2.5 rounded-md opacity-0 group-hover:opacity-100 transition-all pointer-events-none z-10 whitespace-nowrap shadow-lg">
+                      <div className="font-bold">₹{day.sales.toFixed(2)}</div>
+                      <div className="text-[10px] text-emerald-400">Profit: ₹{day.profit.toFixed(2)}</div>
                     </div>
-                    <span className="text-[10px] font-medium text-slate-500 whitespace-nowrap">{day.date}</span>
+
+                    {/* Value label above bar */}
+                    {day.sales > 0 && (
+                      <span className="text-[10px] font-bold text-slate-600 transition-opacity">
+                        ₹{day.sales >= 1000 ? `${(day.sales / 1000).toFixed(1)}k` : day.sales.toFixed(0)}
+                      </span>
+                    )}
+
+                    {/* Bar */}
+                    <div
+                      className={`w-full max-w-[48px] rounded-t-md transition-all duration-300 ${
+                        day.sales > 0
+                          ? 'bg-gradient-to-t from-blue-600 to-indigo-500 shadow-md group-hover:from-blue-500 group-hover:to-indigo-400'
+                          : 'bg-slate-200'
+                      }`}
+                      style={{ height: heightPct }}
+                    />
+
+                    {/* Date label */}
+                    <span className="text-[11px] font-semibold text-slate-500 mt-1">{day.date}</span>
                   </div>
                 )
               })}
             </div>
           </Card>
         )}
+
+        {/* Analytics Breakdown: Top Selling Products & Recent Invoices */}
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          {/* Top Selling Products */}
+          <Card className="p-5">
+            <h3 className="font-bold text-slate-900 text-base mb-4">Top Selling Products (This Month)</h3>
+            {!data?.top_products || data.top_products.length === 0 ? (
+              <p className="text-sm text-slate-400 py-6 text-center">No product sales recorded this month.</p>
+            ) : (
+              <div className="divide-y divide-slate-100">
+                {data.top_products.map((p, idx) => (
+                  <div key={idx} className="flex items-center justify-between py-3 first:pt-0 last:pb-0">
+                    <div className="flex items-center gap-3">
+                      <div className="flex h-7 w-7 items-center justify-center rounded-md bg-blue-50 text-blue-600 font-bold text-xs">
+                        #{idx + 1}
+                      </div>
+                      <span className="font-medium text-slate-800 text-sm">{p.name}</span>
+                    </div>
+                    <div className="text-right">
+                      <span className="block font-bold text-slate-900 text-sm">₹{p.revenue.toFixed(2)}</span>
+                      <span className="block text-[11px] text-slate-400">{p.qty.toFixed(2)} units sold</span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </Card>
+
+          {/* Recent Invoices */}
+          <Card className="p-5">
+            <h3 className="font-bold text-slate-900 text-base mb-4">Recent Invoices</h3>
+            {!data?.recent_bills || data.recent_bills.length === 0 ? (
+              <p className="text-sm text-slate-400 py-6 text-center">No invoices generated yet.</p>
+            ) : (
+              <div className="divide-y divide-slate-100">
+                {data.recent_bills.map((b) => (
+                  <div key={b.id} className="flex items-center justify-between py-3 first:pt-0 last:pb-0">
+                    <div>
+                      <span className="block font-semibold text-slate-900 text-sm">{b.bill_number}</span>
+                      <span className="block text-[11px] text-slate-500">{b.customer_name} • {b.created_at}</span>
+                    </div>
+                    <div className="text-right">
+                      <span className="block font-bold text-slate-900 text-sm">₹{b.grand_total.toFixed(2)}</span>
+                      {b.due_total > 0 ? (
+                        <span className="inline-block text-[10px] font-bold text-amber-600 bg-amber-50 px-2 py-0.5 rounded border border-amber-200">
+                          Due: ₹{b.due_total.toFixed(2)}
+                        </span>
+                      ) : (
+                        <span className="inline-block text-[10px] font-bold text-emerald-600 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
+                          Paid
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </Card>
+        </div>
       </div>
     </div>
   )

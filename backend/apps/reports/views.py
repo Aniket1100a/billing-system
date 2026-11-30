@@ -85,11 +85,53 @@ class DashboardAPIView(APIView):
         last_7_days = [(today - timedelta(days=i)) for i in range(6, -1, -1)]
         chart_data = []
         for d in last_7_days:
-            day_sales = Bill.objects.filter(created_at__date=d, status="ACTIVE").aggregate(total=Sum('subtotal'))['total'] or 0
+            day_bills = Bill.objects.filter(created_at__date=d, status="ACTIVE")
+            day_sales = day_bills.aggregate(total=Sum('subtotal'))['total'] or 0
+            day_profit = BillItem.objects.filter(bill__in=day_bills).aggregate(
+                profit=Sum(
+                    ExpressionWrapper(
+                        (F('quantity') * F('selling_rate')) - (F('base_units_deducted') * F('cost_snapshot_wac')),
+                        output_field=DecimalField()
+                    )
+                )
+            )['profit'] or 0
             chart_data.append({
                 "date": d.strftime("%b %d"),
-                "sales": float(day_sales)
+                "sales": float(day_sales),
+                "profit": float(day_profit)
             })
+
+        # 5. Top selling products this month
+        top_items = BillItem.objects.filter(bill__created_at__date__gte=this_month_start, bill__status="ACTIVE") \
+            .values("product__name") \
+            .annotate(
+                total_qty=Sum("quantity"),
+                total_revenue=Sum(ExpressionWrapper(F('quantity') * F('selling_rate'), output_field=DecimalField()))
+            ) \
+            .order_by("-total_revenue")[:5]
+
+        top_products = [
+            {
+                "name": item["product__name"],
+                "qty": float(item["total_qty"] or 0),
+                "revenue": float(item["total_revenue"] or 0)
+            }
+            for item in top_items
+        ]
+
+        # 6. Recent Bills
+        recent = Bill.objects.filter(status="ACTIVE").order_by("-created_at")[:5]
+        recent_bills = [
+            {
+                "id": b.id,
+                "bill_number": b.bill_number,
+                "customer_name": b.customer_name,
+                "grand_total": float(b.grand_total),
+                "due_total": float(b.due_total),
+                "created_at": b.created_at.strftime("%b %d, %I:%M %p")
+            }
+            for b in recent
+        ]
 
         return Response({
             "sales": {
@@ -107,5 +149,7 @@ class DashboardAPIView(APIView):
                 "suppliers": float(supplier_dues)
             },
             "stock_value": float(stock_value),
-            "chart": chart_data
+            "chart": chart_data,
+            "top_products": top_products,
+            "recent_bills": recent_bills
         })
