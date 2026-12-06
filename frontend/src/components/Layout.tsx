@@ -59,7 +59,7 @@ export default function Layout() {
     let stopped = false
     const refresh = async () => {
       try {
-        const status = await api<SyncStatus>('/sync/status/')
+        const status = await api<SyncStatus>('/sync/status/', { auth: false })
         if (!stopped) setSyncStatus(status)
       } catch {
         if (!stopped) setSyncStatus(null)
