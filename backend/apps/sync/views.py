@@ -77,6 +77,9 @@ class SyncPullView(APIView):
 
 
 class SyncStatusView(APIView):
+    authentication_classes = []
+    permission_classes = [AllowAny]
+
     def get(self, request):
         from .models import SyncOutbox, SyncConflict
         device_id = getattr(settings, "SYNC_DEVICE_ID", "")
