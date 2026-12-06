@@ -10,8 +10,17 @@ from datetime import timedelta
 from pathlib import Path
 
 import dj_database_url
+from dotenv import load_dotenv
 
 BASE_DIR = Path(__file__).resolve().parent.parent
+
+# Neon init writes DATABASE_URL and Neon metadata to the repository-root .env.local.
+# Keep laptop-only local settings in backend/.env, with Neon values taking precedence.
+load_dotenv(BASE_DIR.parent / ".env.local")
+load_dotenv(BASE_DIR / ".env")
+
+NEON_DATABASE_URL = os.environ.pop("DATABASE_URL", "")
+DEPLOYMENT_MODE = os.environ.get("DEPLOYMENT_MODE", "local").lower()
 
 SECRET_KEY = os.environ.get("DJANGO_SECRET_KEY", "dev-only-insecure-key-change-me-before-going-live-0123456789")
 DEBUG = os.environ.get("DJANGO_DEBUG", "1") == "1"
@@ -30,6 +39,7 @@ INSTALLED_APPS = [
     "apps.inventory",
     "apps.billing",
     "apps.reports",
+    "apps.sync",
 ]
 
 MIDDLEWARE = [
@@ -64,7 +74,11 @@ WSGI_APPLICATION = "config.wsgi.application"
 
 DATABASES = {
     "default": dj_database_url.config(
-        default=f"sqlite:///{BASE_DIR / 'db.sqlite3'}",
+        default=(
+            NEON_DATABASE_URL
+            if DEPLOYMENT_MODE == "cloud" and NEON_DATABASE_URL
+            else os.environ.get("APP_DATABASE_URL", f"sqlite:///{BASE_DIR / 'db.sqlite3'}")
+        ),
         conn_max_age=600,
     )
 }
@@ -120,6 +134,12 @@ CORS_ALLOW_HEADERS = [
     "accept", "authorization", "content-type", "origin", "x-requested-with",
     "x-owner-pin-token",
 ]
+
+# ---- Cloud synchronization ------------------------------------------------
+SYNC_CLOUD_URL = os.environ.get("SYNC_CLOUD_URL", "").rstrip("/")
+SYNC_CLOUD_TOKEN = os.environ.get("SYNC_CLOUD_TOKEN", "")
+SYNC_DEVICE_ID = os.environ.get("SYNC_DEVICE_ID", "")
+SYNC_INTERVAL_SECONDS = int(os.environ.get("SYNC_INTERVAL_SECONDS", "300"))
 
 if not DEBUG:
     SECURE_SSL_REDIRECT = os.environ.get("DJANGO_SSL_REDIRECT", "1") == "1"

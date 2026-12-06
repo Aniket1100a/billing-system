@@ -8,6 +8,7 @@ from django.db.models import F
 from django.db.models.functions import Lower
 
 from apps.accounts.validators import normalize_phone, validate_phone
+from apps.sync.models import SyncMixin
 
 # Money -> 2 decimals. Quantities -> 3 decimals.
 # Cost *per base unit* (WAC) uses 4 decimals so cheap items (e.g. Rs 16.6667 per
@@ -31,7 +32,7 @@ class UnitType(models.TextChoices):
     PACK = "PACK", "Pack unit"
 
 
-class Category(models.Model):
+class Category(SyncMixin, models.Model):
     name = models.CharField(max_length=100)
 
     class Meta:
@@ -48,7 +49,7 @@ class ProductQuerySet(models.QuerySet):
         return self.filter(is_active=True, current_stock_base_units__lte=F("min_stock_threshold"))
 
 
-class Product(models.Model):
+class Product(SyncMixin, models.Model):
     name = models.CharField(max_length=200)
     category = models.ForeignKey(Category, on_delete=models.PROTECT, related_name="products")
     hsn_code = models.CharField(max_length=10, blank=True, default="")
@@ -138,8 +139,12 @@ class Product(models.Model):
             if sub_packs > 0:
                 parts.append(f"{fmt_qty(sub_packs)} {self.sub_pack_unit}")
 
-        if rem > 0 or not parts:
+        if rem > 0:
             parts.append(f"{fmt_qty(rem)} {self.base_unit}")
+        elif not parts:
+            parts.append(f"0 {self.base_unit}")
+        else:
+            parts.append(f"0 {self.base_unit}")
 
         return " + ".join(parts)
 
@@ -153,7 +158,7 @@ class MovementType(models.TextChoices):
     ADJUSTMENT = "ADJUSTMENT", "Stock adjustment"
 
 
-class StockMovement(models.Model):
+class StockMovement(SyncMixin, models.Model):
     """Append-only log of every stock change. Never edited, never deleted."""
 
     product = models.ForeignKey(Product, on_delete=models.PROTECT, related_name="movements")
@@ -173,7 +178,7 @@ class StockMovement(models.Model):
         return f"{self.movement_type} {self.quantity_base_units} x {self.product_id}"
 
 
-class Supplier(models.Model):
+class Supplier(SyncMixin, models.Model):
     name = models.CharField(max_length=200)                      # required
     phone = models.CharField(max_length=10, unique=True, validators=[validate_phone])  # required
     address = models.TextField()                                  # required
@@ -203,7 +208,7 @@ class DocStatus(models.TextChoices):
     CANCELLED = "CANCELLED", "Cancelled"
 
 
-class Purchase(models.Model):
+class Purchase(SyncMixin, models.Model):
     supplier = models.ForeignKey(Supplier, on_delete=models.PROTECT, related_name="purchases")  # required
     supplier_bill_no = models.CharField(max_length=50, blank=True, default="")
     purchase_date = models.DateField()
@@ -228,7 +233,7 @@ class Purchase(models.Model):
         return f"Purchase #{self.pk} - {self.supplier}"
 
 
-class PurchaseItem(models.Model):
+class PurchaseItem(SyncMixin, models.Model):
     purchase = models.ForeignKey(Purchase, on_delete=models.PROTECT, related_name="items")
     product = models.ForeignKey(Product, on_delete=models.PROTECT, related_name="purchase_items")
     unit_type = models.CharField(max_length=10, choices=UnitType.choices, default=UnitType.BASE)
@@ -241,7 +246,7 @@ class PurchaseItem(models.Model):
     def __str__(self) -> str:
         return f"{self.quantity} x {self.product_id}"
 
-class SupplierPayment(models.Model):
+class SupplierPayment(SyncMixin, models.Model):
     supplier = models.ForeignKey(Supplier, on_delete=models.PROTECT, related_name="payments")
     amount = models.DecimalField(validators=[MinValueValidator(Decimal("0.01"))], **MONEY)
     from apps.billing.models import PaymentMode
@@ -257,7 +262,7 @@ class SupplierPayment(models.Model):
     def __str__(self) -> str:
         return f"{self.amount} {self.mode} to {self.supplier_id}"
 
-class SupplierPaymentAllocation(models.Model):
+class SupplierPaymentAllocation(SyncMixin, models.Model):
     payment = models.ForeignKey(SupplierPayment, on_delete=models.PROTECT, related_name="allocations")
     purchase = models.ForeignKey(Purchase, on_delete=models.PROTECT, related_name="allocations")
     allocated_amount = models.DecimalField(validators=[MinValueValidator(Decimal("0.01"))], **MONEY)

@@ -1,11 +1,12 @@
 import {
   BarChart3, Home, LogOut, Package, ReceiptText, Settings, Truck, Users, RefreshCcw,
-  ChevronLeft, ChevronRight, Store, Building2
+  ChevronLeft, ChevronRight, Store, Building2, Cloud, CloudOff, AlertTriangle
 } from 'lucide-react'
 import type { ComponentType } from 'react'
 import { useEffect, useState } from 'react'
 import { NavLink, Outlet, useNavigate } from 'react-router-dom'
 import { useAuth } from '../auth'
+import { api } from '../api'
 
 interface NavItem {
   to: string
@@ -26,10 +27,21 @@ const NAV: NavItem[] = [
   { to: '/settings', label: 'Settings', icon: Settings, ownerOnly: true },
 ]
 
+interface SyncStatus {
+  cloud_configured: boolean
+  pending: number
+  failed: number
+  conflicts: number
+  last_pushed_at: string | null
+  last_pulled_at: string | null
+  last_error: string
+}
+
 export default function Layout() {
   const { user, logout } = useAuth()
   const navigate = useNavigate()
   const [collapsed, setCollapsed] = useState(false)
+  const [syncStatus, setSyncStatus] = useState<SyncStatus | null>(null)
 
   // F2 = New Bill, from anywhere.
   useEffect(() => {
@@ -43,7 +55,33 @@ export default function Layout() {
     return () => window.removeEventListener('keydown', onKey)
   }, [navigate])
 
+  useEffect(() => {
+    let stopped = false
+    const refresh = async () => {
+      try {
+        const status = await api<SyncStatus>('/sync/status/')
+        if (!stopped) setSyncStatus(status)
+      } catch {
+        if (!stopped) setSyncStatus(null)
+      }
+    }
+    refresh()
+    const timer = window.setInterval(refresh, 30000)
+    return () => { stopped = true; window.clearInterval(timer) }
+  }, [])
+
   const items = NAV.filter((i) => !i.ownerOnly || user?.role === 'OWNER')
+
+  const syncLabel = !syncStatus
+    ? 'Sync unavailable'
+    : !syncStatus.cloud_configured
+      ? 'Cloud not configured'
+      : syncStatus.pending > 0
+        ? `${syncStatus.pending} pending`
+        : syncStatus.conflicts > 0
+          ? 'Conflict needs review'
+          : 'Cloud synced'
+  const SyncIcon = !syncStatus?.cloud_configured ? CloudOff : syncStatus.pending > 0 || syncStatus.conflicts > 0 ? AlertTriangle : Cloud
 
   return (
     <div className="flex h-screen w-full bg-slate-50 overflow-hidden font-sans">
@@ -112,6 +150,11 @@ export default function Layout() {
         </nav>
 
         <div className="p-3 border-t border-slate-800/80">
+          <div className={`mb-2 flex items-center gap-2 rounded-lg bg-slate-900/60 px-3 py-2 text-xs ${collapsed ? 'justify-center px-0' : ''}`} title={syncStatus?.last_error || syncLabel}>
+            <SyncIcon size={15} className={syncStatus?.pending ? 'text-amber-400' : syncStatus?.conflicts ? 'text-red-400' : 'text-emerald-400'} />
+            {!collapsed && <span className="truncate text-slate-300">{syncLabel}</span>}
+          </div>
+
           <button
             onClick={logout}
             className={`group flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-slate-400 transition-all hover:bg-slate-800/50 hover:text-red-400 ${collapsed ? 'justify-center' : ''}`}
@@ -143,20 +186,14 @@ export default function Layout() {
             key={to}
             to={to}
             end={to === '/'}
-            className={({ isActive }) =>
-              `flex h-full flex-1 flex-col items-center justify-center gap-1 transition-colors ${
-                isActive ? 'text-sky-600 font-medium' : 'text-slate-500 hover:text-slate-900'
-              }`
-            }
+            className="flex h-full flex-1 flex-col items-center justify-center gap-1 transition-colors text-slate-500 hover:text-slate-900"
           >
-            {({ isActive }) => (
-              <>
-                <div className={`flex items-center justify-center rounded-lg p-1 transition-all ${isActive ? 'bg-sky-50' : ''}`}>
-                  <Icon size={20} className={isActive ? 'scale-110' : ''} />
-                </div>
-                <span className="text-[10px] tracking-wide">{label.split(' ')[0]}</span>
-              </>
-            )}
+            <>
+              <div className="flex items-center justify-center rounded-lg p-1 transition-all">
+                <Icon size={20} />
+              </div>
+              <span className="text-[10px] tracking-wide">{label.split(' ')[0]}</span>
+            </>
           </NavLink>
         ))}
         <button

@@ -7,6 +7,7 @@ from django.db import models
 from django.utils import timezone
 
 from .validators import validate_owner_pin_format
+from apps.sync.models import SyncMixin
 
 
 class Role(models.TextChoices):
@@ -89,7 +90,7 @@ class User(AbstractUser):
         return False
 
 
-class ShopSettings(models.Model):
+class ShopSettings(SyncMixin, models.Model):
     """Single-row table holding the shop profile and bill-number counters."""
 
     shop_name = models.CharField(max_length=150, default="My Shop")

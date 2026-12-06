@@ -58,6 +58,56 @@ class SupplierViewSet(viewsets.ModelViewSet):
             qs = qs.filter(Q(name__icontains=search) | Q(phone__icontains=search))
         return qs.order_by("name")
 
+    @action(detail=True, methods=["get"])
+    def ledger(self, request, pk=None):
+        from datetime import datetime, time
+
+        from django.utils import timezone
+
+        from .models import DocStatus
+
+        supplier = self.get_object()
+        purchases = Purchase.objects.filter(
+            supplier=supplier,
+            status=DocStatus.ACTIVE,
+        ).order_by("-purchase_date", "-id")
+        payments = SupplierPayment.objects.filter(supplier=supplier).prefetch_related("allocations__purchase").order_by("-created_at")
+
+        transactions = []
+
+        for purchase in purchases:
+            transactions.append({
+                "id": f"purchase_{purchase.id}",
+                "date": timezone.make_aware(datetime.combine(purchase.purchase_date, time.min)),
+                "type": "PURCHASE",
+                "reference": purchase.supplier_bill_no or f"PUR-{purchase.id}",
+                "amount": float(purchase.total_amount),
+                "paid": float(purchase.paid_amount),
+                "due": float(purchase.due_amount),
+                "is_credit": True,
+                "note": purchase.note,
+            })
+
+        for payment in payments:
+            allocations = list(payment.allocations.all())
+            transactions.append({
+                "id": f"pay_{payment.id}",
+                "date": payment.created_at,
+                "type": "PAYMENT",
+                "reference": payment.mode,
+                "amount": float(payment.amount),
+                "is_credit": False,
+                "note": payment.note,
+                "purchase_ref": allocations[0].purchase.supplier_bill_no if len(allocations) == 1 else None,
+            })
+
+        transactions.sort(key=lambda transaction: transaction["date"], reverse=True)
+
+        return Response({
+            "supplier": SupplierSerializer(supplier).data,
+            "transactions": transactions,
+        })
+
 
 class PurchaseViewSet(viewsets.ModelViewSet):
     serializer_class = PurchaseSerializer

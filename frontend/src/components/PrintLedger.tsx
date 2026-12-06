@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { api } from '../api'
 
-export function PrintLedger({ data, fromDate, toDate, onClose }: { data: any, fromDate: string, toDate: string, onClose: () => void }) {
+export function PrintLedger({ data, fromDate, toDate, onClose, partyType = 'customer' }: { data: any, fromDate: string, toDate: string, onClose: () => void, partyType?: 'customer' | 'supplier' }) {
   const [shop, setShop] = useState<{shop_name: string, address: string, gstin: string, phone: string} | null>(null)
 
   useEffect(() => {
@@ -41,7 +41,7 @@ export function PrintLedger({ data, fromDate, toDate, onClose }: { data: any, fr
 
         <div className="flex justify-between mb-8 p-4 border rounded-lg bg-gray-50">
           <div>
-            <h3 className="font-bold text-gray-700 text-xs uppercase tracking-wider mb-2">Customer Details</h3>
+            <h3 className="font-bold text-gray-700 text-xs uppercase tracking-wider mb-2">{partyType === 'supplier' ? 'Supplier Details' : 'Customer Details'}</h3>
             <p className="font-bold text-lg">{data.customer.name}</p>
             {data.customer.phone && <p className="text-sm">Phone: {data.customer.phone}</p>}
             {data.customer.address && <p className="text-sm">Address: {data.customer.address}</p>}
@@ -68,7 +68,11 @@ export function PrintLedger({ data, fromDate, toDate, onClose }: { data: any, fr
               <tr key={tx.id}>
                 <td className="py-3 whitespace-nowrap">{new Date(tx.date).toLocaleDateString()}</td>
                 <td className="py-3">
-                  <span className="font-medium">{tx.type === 'BILL' ? 'Invoice/Sales' : 'Payment Received'}</span>
+                  <span className="font-medium">
+                    {partyType === 'supplier'
+                      ? (tx.type === 'PURCHASE' ? 'Purchase' : 'Payment Made')
+                      : (tx.type === 'BILL' ? 'Invoice/Sales' : 'Payment Received')}
+                  </span>
                   <span className="text-gray-500 ml-2">({tx.reference})</span>
                 </td>
                 <td className="py-3 text-right">{!tx.is_credit ? parseFloat(tx.amount).toFixed(2) : '-'}</td>

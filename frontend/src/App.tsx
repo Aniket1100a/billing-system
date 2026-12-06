@@ -16,6 +16,7 @@ import BillView from './pages/BillView'
 import Customers from './pages/Customers'
 import CustomerLedgerView from './pages/CustomerLedgerView'
 import Suppliers from './pages/Suppliers'
+import SupplierLedgerView from './pages/SupplierLedgerView'
 import PurchaseView from './pages/PurchaseView'
 import type { ReactNode } from 'react'
 
@@ -42,6 +43,7 @@ export default function App() {
         <Route path="customers" element={<Customers />} />
         <Route path="customers/:id" element={<CustomerLedgerView />} />
         <Route path="suppliers" element={<Suppliers />} />
+        <Route path="suppliers/:id" element={<SupplierLedgerView />} />
         <Route path="returns" element={<Returns />} />
         <Route path="returns/:id" element={<ReturnView />} />
         <Route path="reports" element={<OwnerOnly role={user.role}><Reports /></OwnerOnly>} />

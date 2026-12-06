@@ -1,6 +1,7 @@
-import { Plus, Search, Truck, IndianRupee, X } from 'lucide-react'
+import { Plus, Search, Truck, IndianRupee, X, FileText } from 'lucide-react'
 import { PaymentModal } from '../components/ui'
 import { useCallback, useEffect, useState } from 'react'
+import { useNavigate } from 'react-router-dom'
 import type { FormEvent } from 'react'
 import { api } from '../api'
 import type { Page, Supplier } from '../api'
@@ -13,6 +14,7 @@ export default function Suppliers() {
   const [showForm, setShowForm] = useState(false)
   const [error, setError] = useState('')
   const [paymentSupplier, setPaymentSupplier] = useState<Supplier | null>(null)
+  const navigate = useNavigate()
 
   const load = useCallback(async () => {
     try {
@@ -162,6 +164,14 @@ export default function Suppliers() {
                           className="h-8 px-2 text-orange-600 hover:text-orange-700 hover:bg-orange-50"
                         >
                           <IndianRupee size={16} className="mr-1" /> Pay
+                        </Button>
+                        <Button
+                          variant="ghost" size="sm"
+                          onClick={() => navigate(`/suppliers/${s.id}`)}
+                          title="View Ledger"
+                          className="h-8 w-8 p-0"
+                        >
+                          <FileText size={16} />
                         </Button>
                       </div>
                     </td>

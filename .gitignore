@@ -9,3 +9,5 @@ dist/
 .artifacts/
 .idea/
 .vscode/
+.neon
+.env.local

@@ -1,4 +1,4 @@
-import { Plus, Search, Package } from 'lucide-react'
+import { Plus, Search, Package, Pencil } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import { api } from '../api'
@@ -10,6 +10,7 @@ export default function Stock() {
   const [categories, setCategories] = useState<Category[]>([])
   const [search, setSearch] = useState('')
   const [showForm, setShowForm] = useState(false)
+  const [editingProduct, setEditingProduct] = useState<Product | null>(null)
   const [error, setError] = useState('')
 
   const load = useCallback(async () => {
@@ -34,7 +35,7 @@ export default function Stock() {
   return (
     <div className="animate-in fade-in duration-300 pb-8">
       <PageHeader title="Stock & Products" subtitle="Manage your inventory and categories">
-        <Button size="sm" onClick={() => setShowForm(!showForm)}>
+        <Button size="sm" onClick={() => { setEditingProduct(null); setShowForm(!showForm) }}>
           <Plus size={16} className={showForm ? 'rotate-45 transition-transform' : 'transition-transform'} />
           {showForm ? 'Cancel' : 'Add Product'}
         </Button>
@@ -43,11 +44,13 @@ export default function Stock() {
       <div className="space-y-4 px-4 md:px-6">
         <ErrorBox message={error} />
 
-        {showForm && (
+        {(showForm || editingProduct) && (
           <div className="animate-in slide-in-from-top-4 fade-in duration-300">
             <QuickAdd
               categories={categories}
-              onSaved={() => { setShowForm(false); load() }}
+              product={editingProduct}
+              onSaved={() => { setShowForm(false); setEditingProduct(null); load() }}
+              onCancel={() => { setShowForm(false); setEditingProduct(null) }}
               onCategoryAdded={load}
             />
           </div>
@@ -73,6 +76,7 @@ export default function Stock() {
                   <th className="px-4 py-2.5">Product Name</th>
                   <th className="px-4 py-2.5">Category</th>
                   <th className="px-4 py-2.5 text-right">In Stock</th>
+                  <th className="px-4 py-2.5 text-center">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 bg-white">
@@ -97,11 +101,19 @@ export default function Stock() {
                         {p.stock_display}
                       </Badge>
                     </td>
+                    <td className="px-4 py-2.5 text-center">
+                      <Button variant="ghost" size="sm" onClick={() => {
+                        setEditingProduct(p)
+                        setShowForm(true)
+                      }}>
+                        <Pencil className="h-4 w-4" />
+                      </Button>
+                    </td>
                   </tr>
                 ))}
                 {products.length === 0 && (
                   <tr>
-                    <td colSpan={3} className="px-4 py-10 text-center">
+                    <td colSpan={4} className="px-4 py-10 text-center">
                       <div className="flex flex-col items-center justify-center text-slate-400">
                         <Package size={24} className="mb-2 opacity-50" />
                         <p className="text-sm">No products found.</p>
@@ -119,25 +131,28 @@ export default function Stock() {
   )
 }
 
-function QuickAdd({ categories, onSaved, onCategoryAdded }: {
+function QuickAdd({ categories, product, onSaved, onCancel, onCategoryAdded }: {
   categories: Category[]
+  product?: Product | null
   onSaved: () => void
+  onCancel: () => void
   onCategoryAdded: () => void
 }) {
   const [f, setF] = useState({
-    name: '',
-    category: '',
-    base_unit: 'Piece',
-    sub_pack_unit: '',
-    sub_conversion_factor: '',
-    pack_unit: '',
-    conversion_factor: '',
-    min_stock_threshold: ''
+    name: product?.name || '',
+    category: product ? String(product.category) : '',
+    base_unit: product?.base_unit || 'Piece',
+    sub_pack_unit: product?.sub_pack_unit || '',
+    sub_conversion_factor: product?.sub_conversion_factor || '',
+    pack_unit: product?.pack_unit || '',
+    conversion_factor: product?.conversion_factor || '',
+    min_stock_threshold: product?.min_stock_threshold || '',
+    is_active: product?.is_active ?? true,
   })
   const [newCategory, setNewCategory] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
-  const set = (k: keyof typeof f) => (e: { target: { value: string } }) => setF({ ...f, [k]: e.target.value })
+  const set = (k: 'name' | 'category' | 'base_unit' | 'sub_pack_unit' | 'sub_conversion_factor' | 'pack_unit' | 'conversion_factor' | 'min_stock_threshold') => (e: { target: { value: string } }) => setF({ ...f, [k]: e.target.value })
 
   async function addCategory() {
     if (!newCategory.trim()) return
@@ -160,12 +175,16 @@ function QuickAdd({ categories, onSaved, onCategoryAdded }: {
       sub_pack_unit: f.sub_pack_unit || null,
       pack_unit: f.pack_unit || null,
       min_stock_threshold: f.min_stock_threshold || '0',
+      is_active: f.is_active,
     }
     if (f.sub_pack_unit) body.sub_conversion_factor = f.sub_conversion_factor || '1'
     if (f.pack_unit) body.conversion_factor = f.conversion_factor || '1'
 
     try {
-      await api('/inventory/products/', { method: 'POST', body })
+      await api(product ? `/inventory/products/${product.id}/` : '/inventory/products/', {
+        method: product ? 'PATCH' : 'POST',
+        body,
+      })
       onSaved()
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not save the product.')
@@ -174,12 +193,26 @@ function QuickAdd({ categories, onSaved, onCategoryAdded }: {
     }
   }
 
+  useEffect(() => {
+    setF({
+      name: product?.name || '',
+      category: product ? String(product.category) : '',
+      base_unit: product?.base_unit || 'Piece',
+      sub_pack_unit: product?.sub_pack_unit || '',
+      sub_conversion_factor: product?.sub_conversion_factor || '',
+      pack_unit: product?.pack_unit || '',
+      conversion_factor: product?.conversion_factor || '',
+      min_stock_threshold: product?.min_stock_threshold || '',
+      is_active: product?.is_active ?? true,
+    })
+  }, [product])
+
   return (
     <Card className="p-5 border-sky-100 bg-sky-50/20">
       <form onSubmit={submit} className="space-y-5">
         <div>
-          <h2 className="text-lg font-bold text-slate-900">Add New Product</h2>
-          <p className="text-xs text-slate-500 mt-0.5">Fill in the details below to add a new product to your inventory.</p>
+          <h2 className="text-lg font-bold text-slate-900">{product ? 'Edit Product' : 'Add New Product'}</h2>
+          <p className="text-xs text-slate-500 mt-0.5">{product ? 'Update the product details and inventory configuration.' : 'Fill in the details below to add a new product to your inventory.'}</p>
         </div>
 
         <ErrorBox message={error} />
@@ -270,9 +303,22 @@ function QuickAdd({ categories, onSaved, onCategoryAdded }: {
           </div>
         </div>
 
-        <div className="flex justify-end pt-1">
+        {product && (
+          <label className="flex items-center gap-2 text-sm font-medium text-slate-700">
+            <input
+              type="checkbox"
+              checked={f.is_active}
+              onChange={e => setF(prev => ({ ...prev, is_active: e.target.checked }))}
+              className="h-4 w-4 rounded border-slate-300"
+            />
+            Active product
+          </label>
+        )}
+
+        <div className="flex justify-end gap-2 pt-1">
+          {product && <Button type="button" variant="secondary" onClick={onCancel}>Cancel</Button>}
           <Button disabled={busy || !f.name || !f.category} className="w-full md:w-auto">
-            {busy ? 'Saving...' : 'Save Product'}
+            {busy ? 'Saving...' : product ? 'Save Changes' : 'Save Product'}
           </Button>
         </div>
       </form>

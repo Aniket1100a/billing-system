@@ -7,9 +7,10 @@ from django.db import models
 
 from apps.accounts.validators import normalize_phone, validate_phone
 from apps.inventory.models import MONEY, QTY, UNIT_COST, ZERO, DocStatus, Product, UnitType
+from apps.sync.models import SyncMixin
 
 
-class Customer(models.Model):
+class Customer(SyncMixin, models.Model):
     name = models.CharField(max_length=200)                                   # required
     phone = models.CharField(max_length=10, unique=True, validators=[validate_phone])  # required
     address = models.TextField()                                               # required
@@ -35,7 +36,7 @@ class Customer(models.Model):
         super().save(*args, **kwargs)
 
 
-class Bill(models.Model):
+class Bill(SyncMixin, models.Model):
     bill_number = models.CharField(max_length=30, unique=True)
     is_gst = models.BooleanField(default=False)
     customer = models.ForeignKey(Customer, on_delete=models.PROTECT, related_name="bills")  # required
@@ -66,7 +67,7 @@ class Bill(models.Model):
         return self.bill_number
 
 
-class BillItem(models.Model):
+class BillItem(SyncMixin, models.Model):
     bill = models.ForeignKey(Bill, on_delete=models.PROTECT, related_name="items")
     product = models.ForeignKey(Product, on_delete=models.PROTECT, related_name="bill_items")
     unit_type = models.CharField(max_length=10, choices=UnitType.choices, default=UnitType.BASE)
@@ -98,7 +99,7 @@ class PaymentDirection(models.TextChoices):
     OUT = "OUT", "Refunded to customer"
 
 
-class Payment(models.Model):
+class Payment(SyncMixin, models.Model):
     customer = models.ForeignKey(Customer, on_delete=models.PROTECT, related_name="payments")
     amount = models.DecimalField(validators=[MinValueValidator(Decimal("0.01"))], **MONEY)
     mode = models.CharField(max_length=5, choices=PaymentMode.choices)
@@ -116,7 +117,7 @@ class Payment(models.Model):
         return f"{self.direction} {self.amount} {self.mode}"
 
 
-class PaymentAllocation(models.Model):
+class PaymentAllocation(SyncMixin, models.Model):
     payment = models.ForeignKey(Payment, on_delete=models.PROTECT, related_name="allocations")
     bill = models.ForeignKey(Bill, on_delete=models.PROTECT, related_name="allocations")
     allocated_amount = models.DecimalField(validators=[MinValueValidator(Decimal("0.01"))], **MONEY)
@@ -131,7 +132,7 @@ class SettlementMode(models.TextChoices):
     UPI_REFUND = "UPI_REFUND", "UPI refund"
 
 
-class SalesReturn(models.Model):
+class SalesReturn(SyncMixin, models.Model):
     customer = models.ForeignKey(Customer, on_delete=models.PROTECT, related_name="returns")
     bill = models.ForeignKey(Bill, null=True, blank=True, on_delete=models.PROTECT, related_name="returns")
     settlement_mode = models.CharField(max_length=20, choices=SettlementMode.choices)
@@ -150,7 +151,7 @@ class ReturnCondition(models.TextChoices):
     DAMAGED = "DAMAGED", "Damaged (not restocked)"
 
 
-class SalesReturnItem(models.Model):
+class SalesReturnItem(SyncMixin, models.Model):
     sales_return = models.ForeignKey(SalesReturn, on_delete=models.PROTECT, related_name="items")
     product = models.ForeignKey(Product, on_delete=models.PROTECT, related_name="return_items")
     condition = models.CharField(max_length=10, choices=ReturnCondition.choices)

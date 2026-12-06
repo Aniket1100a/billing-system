@@ -7,5 +7,6 @@ openpyxl>=3.1
 # Phase 3 (A4 PDF invoices):
 # WeasyPrint>=62
 # Production (PostgreSQL):
-# psycopg[binary]>=3.2
-# gunicorn
+psycopg[binary]>=3.2
+gunicorn>=23
+python-dotenv>=1.1
