@@ -83,8 +83,12 @@ DATABASES = {
             else os.environ.get("APP_DATABASE_URL", f"sqlite:///{BASE_DIR / 'db.sqlite3'}")
         ),
         conn_max_age=600,
+        conn_health_checks=True,
     )
 }
+
+if DATABASES["default"].get("ENGINE") == "django.db.backends.postgresql":
+    DATABASES["default"].setdefault("OPTIONS", {})["connect_timeout"] = 10
 
 AUTH_USER_MODEL = "accounts.User"
 

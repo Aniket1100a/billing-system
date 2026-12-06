@@ -29,12 +29,13 @@ const NAV: NavItem[] = [
 
 interface SyncStatus {
   cloud_configured: boolean
-  pending: number
-  failed: number
-  conflicts: number
+  pending: number | null
+  failed: number | null
+  conflicts: number | null
   last_pushed_at: string | null
   last_pulled_at: string | null
   last_error: string
+  database_available?: boolean
 }
 
 export default function Layout() {
@@ -74,14 +75,20 @@ export default function Layout() {
 
   const syncLabel = !syncStatus
     ? 'Sync unavailable'
-    : !syncStatus.cloud_configured
-      ? 'Cloud not configured'
-      : syncStatus.pending > 0
-        ? `${syncStatus.pending} pending`
-        : syncStatus.conflicts > 0
-          ? 'Conflict needs review'
-          : 'Cloud synced'
-  const SyncIcon = !syncStatus?.cloud_configured ? CloudOff : syncStatus.pending > 0 || syncStatus.conflicts > 0 ? AlertTriangle : Cloud
+    : syncStatus.database_available === false
+      ? 'Cloud unavailable'
+      : !syncStatus.cloud_configured
+        ? 'Cloud not configured'
+        : (syncStatus.pending || 0) > 0
+          ? `${syncStatus.pending} pending`
+          : (syncStatus.conflicts || 0) > 0
+            ? 'Conflict needs review'
+            : 'Cloud synced'
+  const SyncIcon = syncStatus?.database_available === false || !syncStatus?.cloud_configured
+    ? CloudOff
+    : (syncStatus.pending || 0) > 0 || (syncStatus.conflicts || 0) > 0
+      ? AlertTriangle
+      : Cloud
 
   return (
     <div className="flex h-screen w-full bg-slate-50 overflow-hidden font-sans">

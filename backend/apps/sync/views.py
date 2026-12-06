@@ -83,15 +83,30 @@ class SyncStatusView(APIView):
     def get(self, request):
         from .models import SyncOutbox, SyncConflict
         device_id = getattr(settings, "SYNC_DEVICE_ID", "")
-        device = SyncDevice.objects.filter(device_id=device_id).first() if device_id else None
-        failed = SyncOutbox.objects.filter(status=SyncOutbox.STATUS_FAILED).count()
-        pending = SyncOutbox.objects.filter(status__in=[SyncOutbox.STATUS_PENDING, SyncOutbox.STATUS_FAILED]).count()
+        try:
+            device = SyncDevice.objects.filter(device_id=device_id).first() if device_id else None
+            failed = SyncOutbox.objects.filter(status=SyncOutbox.STATUS_FAILED).count()
+            pending = SyncOutbox.objects.filter(status__in=[SyncOutbox.STATUS_PENDING, SyncOutbox.STATUS_FAILED]).count()
+            conflicts = SyncConflict.objects.filter(resolved=False).count()
+        except Exception:
+            return Response({
+                "device_id": device_id,
+                "pending": None,
+                "failed": None,
+                "conflicts": None,
+                "cloud_configured": bool(getattr(settings, "SYNC_CLOUD_URL", "") and getattr(settings, "SYNC_CLOUD_TOKEN", "")),
+                "database_available": False,
+                "last_pushed_at": None,
+                "last_pulled_at": None,
+                "last_error": "Cloud database is unreachable",
+            })
         return Response({
             "device_id": device_id,
             "pending": pending,
             "failed": failed,
-            "conflicts": SyncConflict.objects.filter(resolved=False).count(),
+            "conflicts": conflicts,
             "cloud_configured": bool(getattr(settings, "SYNC_CLOUD_URL", "") and getattr(settings, "SYNC_CLOUD_TOKEN", "")),
+            "database_available": True,
             "last_pushed_at": device.last_pushed_at.isoformat() if device and device.last_pushed_at else None,
             "last_pulled_at": device.last_pulled_at.isoformat() if device and device.last_pulled_at else None,
             "last_error": device.last_error if device else "",
