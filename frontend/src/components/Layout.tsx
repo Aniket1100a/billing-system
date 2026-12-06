@@ -6,7 +6,6 @@ import type { ComponentType } from 'react'
 import { useEffect, useState } from 'react'
 import { NavLink, Outlet, useNavigate } from 'react-router-dom'
 import { useAuth } from '../auth'
-import { api } from '../api'
 
 interface NavItem {
   to: string
@@ -60,7 +59,9 @@ export default function Layout() {
     let stopped = false
     const refresh = async () => {
       try {
-        const status = await api<SyncStatus>('/sync/status/', { auth: false })
+        const response = await fetch('/api/sync/status/', { cache: 'no-store' })
+        if (!response.ok) throw new Error(`Sync status returned ${response.status}`)
+        const status = await response.json() as SyncStatus
         if (!stopped) setSyncStatus(status)
       } catch {
         if (!stopped) setSyncStatus(null)
