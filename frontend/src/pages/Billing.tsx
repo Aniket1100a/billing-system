@@ -1,10 +1,17 @@
-import { Plus, Search, ReceiptText, Printer, MessageCircle, X, Trash2, FileText, Download } from 'lucide-react'
+import { Plus, Search, ReceiptText, Printer, MessageCircle, X, Trash2, FileText, Download, FolderOpen } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
-import { api } from '../api'
-import type { Page, Product, Customer } from '../api'
+import { api, downloadBillPdf, shareBillPdfOnWhatsApp } from '../api'
+import type { Page, Product, Customer, ShareBillResult } from '../api'
+import {
+  clearPdfFolder,
+  ensurePdfFolderPermission,
+  getSavedPdfFolderName,
+  isFolderPickerSupported,
+  pickPdfFolder,
+} from '../pdfFolder'
 import { useNavigate } from 'react-router-dom'
-import { ErrorBox, PageHeader, Input, Select, Button, Card, Badge, Field } from '../components/ui'
+import { ErrorBox, ShareStatusBanner, PageHeader, Input, Select, Button, Card, Badge, Field } from '../components/ui'
 import { PrintBill } from '../components/PrintBill'
 
 interface Bill {
@@ -27,6 +34,10 @@ export default function Billing() {
   const [filterType, setFilterType] = useState<'ALL' | 'DUE' | 'PAID'>('ALL')
   const [showForm, setShowForm] = useState(false)
   const [printingBill, setPrintingBill] = useState<Bill | null>(null)
+  const [busyBillId, setBusyBillId] = useState<number | null>(null)
+  const [shareResult, setShareResult] = useState<ShareBillResult | null>(null)
+  const [pdfFolderName, setPdfFolderName] = useState<string | null>(null)
+  const [folderNote, setFolderNote] = useState('')
   const [error, setError] = useState('')
 
   const [customers, setCustomers] = useState<Customer[]>([])
@@ -51,6 +62,7 @@ export default function Billing() {
 
   useEffect(() => {
     load()
+    getSavedPdfFolderName().then(setPdfFolderName).catch(() => {})
   }, [load])
 
   const filteredBills = bills.filter(b => {
@@ -67,9 +79,86 @@ export default function Billing() {
     return true
   })
 
+  const handleChoosePdfFolder = async () => {
+    setError('')
+    setFolderNote('')
+    try {
+      const name = await pickPdfFolder()
+      setPdfFolderName(name)
+      if (name) setFolderNote(`PDF bills will be saved automatically into folder "${name}".`)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not select PDF folder.')
+    }
+  }
+
+  const handleClearPdfFolder = async () => {
+    await clearPdfFolder()
+    setPdfFolderName(null)
+    setFolderNote('PDF bills will use your browser Downloads folder.')
+  }
+
+  const handleDownloadPdf = async (bill: Bill) => {
+    setBusyBillId(bill.id)
+    setError('')
+    setFolderNote('')
+    try {
+      const folderHandle = await ensurePdfFolderPermission()
+      const { filename, savedToFolder } = await downloadBillPdf(bill.id, bill.bill_number, folderHandle)
+      if (savedToFolder) {
+        setFolderNote(`Saved ${filename} to folder "${savedToFolder}".`)
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not download bill PDF.')
+    } finally {
+      setBusyBillId(null)
+    }
+  }
+
+  const handleWhatsAppShare = async (bill: Bill) => {
+    setBusyBillId(bill.id)
+    setError('')
+    setFolderNote('')
+    setShareResult(null)
+    try {
+      const folderHandle = await ensurePdfFolderPermission()
+      const result = await shareBillPdfOnWhatsApp(bill, folderHandle)
+      setShareResult(result)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not prepare PDF for WhatsApp.')
+    } finally {
+      setBusyBillId(null)
+    }
+  }
+
   return (
     <div className="animate-in fade-in duration-300 pb-8">
       <PageHeader title="Billing" subtitle="Create and manage customer bills">
+        {isFolderPickerSupported() && (
+          <div className="flex items-center gap-1">
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              onClick={handleChoosePdfFolder}
+              title="Choose specific folder where generated bill PDFs are saved"
+            >
+              <FolderOpen size={15} />
+              {pdfFolderName ? `PDF Folder: ${pdfFolderName}` : 'Set PDF Folder'}
+            </Button>
+            {pdfFolderName && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={handleClearPdfFolder}
+                title="Reset to browser Downloads folder"
+                className="px-1.5 text-slate-400 hover:text-slate-700"
+              >
+                <X size={14} />
+              </Button>
+            )}
+          </div>
+        )}
         <Button size="sm" onClick={() => setShowForm(!showForm)}>
           <Plus size={16} className={showForm ? 'rotate-45 transition-transform' : 'transition-transform'} />
           {showForm ? 'Cancel' : 'New Bill (F2)'}
@@ -78,13 +167,28 @@ export default function Billing() {
 
       <div className="space-y-4 px-4 md:px-6">
         <ErrorBox message={error} />
+        <ShareStatusBanner result={shareResult} onDismiss={() => setShareResult(null)} />
+        {folderNote && !shareResult && (
+          <div className="flex items-center justify-between rounded-lg bg-sky-50 px-3 py-2 text-xs text-sky-900 ring-1 ring-sky-600/20">
+            <span>{folderNote}</span>
+            <button type="button" onClick={() => setFolderNote('')} className="p-1 text-sky-700 hover:bg-sky-100 rounded">
+              <X size={13} />
+            </button>
+          </div>
+        )}
 
         {showForm && (
           <div className="animate-in slide-in-from-top-4 fade-in duration-300">
             <NewBill
               customers={customers}
               products={products}
-              onSaved={() => { setShowForm(false); load() }}
+              pdfFolderName={pdfFolderName}
+              onSaved={(result, postSaveError) => {
+                setShowForm(false)
+                if (result) setShareResult(result)
+                if (postSaveError) setError(postSaveError)
+                load()
+              }}
               onCancel={() => setShowForm(false)}
             />
           </div>
@@ -173,18 +277,24 @@ export default function Billing() {
                         <Button variant="ghost" size="sm" onClick={() => setPrintingBill(b)} title="Print A4" className="h-8 w-8 p-0">
                           <Printer size={16} />
                         </Button>
-                        <Button variant="ghost" size="sm" onClick={() => {
-                          window.open(`/api/billing/public-bills/${b.public_token}/pdf/`, '_blank')
-                        }} title="Download PDF" className="h-8 w-8 p-0">
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          disabled={busyBillId === b.id}
+                          onClick={() => handleDownloadPdf(b)}
+                          title="Download PDF"
+                          className="h-8 w-8 p-0"
+                        >
                           <Download size={16} />
                         </Button>
-                        <Button variant="ghost" size="sm" onClick={() => {
-                          const pdfUrl = `${window.location.origin}/api/billing/public-bills/${b.public_token}/pdf/`
-                          const text = `Hi ${b.customer_name},\nHere is your invoice ${b.bill_number}:\nPDF: ${pdfUrl}\nTotal: Rs ${parseFloat(b.grand_total).toFixed(2)}\nPaid: Rs ${parseFloat(b.paid_total || '0').toFixed(2)}\nDue: Rs ${parseFloat(b.due_total).toFixed(2)}\nThank you!`
-                          const phone = (b.customer_phone || '').replace(/\D/g, '')
-                          const normalizedPhone = phone ? (phone.length === 10 ? `91${phone}` : phone) : ''
-                          window.open(normalizedPhone ? `https://wa.me/${normalizedPhone}?text=${encodeURIComponent(text)}` : `https://wa.me/?text=${encodeURIComponent(text)}`, '_blank')
-                        }} title="Send via WhatsApp" className="h-8 w-8 p-0 text-emerald-600 hover:text-emerald-700 hover:bg-emerald-50">
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          disabled={busyBillId === b.id}
+                          onClick={() => handleWhatsAppShare(b)}
+                          title="Attach PDF & Send via WhatsApp"
+                          className="h-8 w-8 p-0 text-emerald-600 hover:text-emerald-700 hover:bg-emerald-50"
+                        >
                           <MessageCircle size={16} />
                         </Button>
                       </div>
@@ -212,10 +322,11 @@ export default function Billing() {
   )
 }
 
-function NewBill({ customers, products, onSaved, onCancel }: {
+function NewBill({ customers, products, pdfFolderName, onSaved, onCancel }: {
   customers: Customer[]
   products: Product[]
-  onSaved: () => void
+  pdfFolderName: string | null
+  onSaved: (shareResult?: ShareBillResult, postSaveError?: string) => void
   onCancel: () => void
 }) {
   const [customer, setCustomer] = useState('')
@@ -223,6 +334,7 @@ function NewBill({ customers, products, onSaved, onCancel }: {
   const [paid, setPaid] = useState('')
   const [paymentMode, setPaymentMode] = useState('CASH')
   const [note, setNote] = useState('')
+  const [sendOnWhatsApp, setSendOnWhatsApp] = useState(true)
 
   const [isAddingCustomer, setIsAddingCustomer] = useState(false)
   const [newCust, setNewCust] = useState({ name: '', phone: '', address: '', gstin: '' })
@@ -325,8 +437,19 @@ function NewBill({ customers, products, onSaved, onCancel }: {
     }
 
     try {
-      await api('/billing/bills/', { method: 'POST', body })
-      onSaved()
+      const folderHandle = sendOnWhatsApp ? await ensurePdfFolderPermission() : null
+      const createdBill = await api<Bill>('/billing/bills/', { method: 'POST', body })
+      if (!sendOnWhatsApp) {
+        onSaved()
+        return
+      }
+      try {
+        const result = await shareBillPdfOnWhatsApp(createdBill, folderHandle)
+        onSaved(result)
+      } catch (shareErr) {
+        const msg = shareErr instanceof Error ? shareErr.message : 'Could not download PDF or open WhatsApp.'
+        onSaved(undefined, `Bill ${createdBill.bill_number} saved, but PDF/WhatsApp step failed: ${msg}`)
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not save the bill.')
     } finally {
@@ -549,9 +672,22 @@ function NewBill({ customers, products, onSaved, onCancel }: {
                 </p>
               </div>
 
-              <Button type="submit" size="lg" disabled={busy || !customer || items.length === 0} className="h-[68px] px-8 text-base">
-                {busy ? 'Saving...' : 'Generate Bill'}
-              </Button>
+              <div className="flex flex-col gap-2">
+                <Button type="submit" size="lg" disabled={busy || !customer || items.length === 0} className="h-[52px] px-8 text-base">
+                  {busy ? 'Generating...' : 'Generate Bill'}
+                </Button>
+                <label className="flex items-center gap-2 text-xs font-medium text-slate-600 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={sendOnWhatsApp}
+                    onChange={(e) => setSendOnWhatsApp(e.target.checked)}
+                    className="h-3.5 w-3.5 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
+                  />
+                  <span>
+                    Save PDF{pdfFolderName ? ` (${pdfFolderName})` : ''} &amp; open WhatsApp
+                  </span>
+                </label>
+              </div>
             </div>
 
           </div>

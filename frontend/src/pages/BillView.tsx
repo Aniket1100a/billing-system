@@ -1,8 +1,10 @@
 import { ArrowLeft, Printer, Download, MessageCircle } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
-import { api } from '../api'
-import { Card, Button, Badge } from '../components/ui'
+import { api, downloadBillPdf, shareBillPdfOnWhatsApp } from '../api'
+import type { ShareBillResult } from '../api'
+import { ensurePdfFolderPermission } from '../pdfFolder'
+import { Card, Button, Badge, ErrorBox, ShareStatusBanner } from '../components/ui'
 import { PrintBill } from '../components/PrintBill'
 
 export default function BillView() {
@@ -11,6 +13,10 @@ export default function BillView() {
   const [bill, setBill] = useState<any>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
+  const [actionError, setActionError] = useState('')
+  const [downloadNote, setDownloadNote] = useState('')
+  const [pdfBusy, setPdfBusy] = useState<'download' | 'whatsapp' | null>(null)
+  const [shareResult, setShareResult] = useState<ShareBillResult | null>(null)
   const [printing, setPrinting] = useState(false)
 
   useEffect(() => {
@@ -23,30 +29,79 @@ export default function BillView() {
   if (loading) return <div className="p-8 text-center text-slate-500 mt-10">Loading invoice details...</div>
   if (error || !bill) return <div className="p-8 text-center text-red-500 mt-10">{error || 'Invoice not found.'}</div>
 
+  async function handleDownloadPdf() {
+    setPdfBusy('download')
+    setActionError('')
+    setDownloadNote('')
+    try {
+      const folderHandle = await ensurePdfFolderPermission()
+      const { filename, savedToFolder } = await downloadBillPdf(bill.id, bill.bill_number, folderHandle)
+      if (savedToFolder) {
+        setDownloadNote(`Saved ${filename} to folder "${savedToFolder}".`)
+      }
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Could not download bill PDF.')
+    } finally {
+      setPdfBusy(null)
+    }
+  }
+
+  async function handleWhatsAppShare() {
+    setPdfBusy('whatsapp')
+    setActionError('')
+    setDownloadNote('')
+    setShareResult(null)
+    try {
+      const folderHandle = await ensurePdfFolderPermission()
+      const result = await shareBillPdfOnWhatsApp(bill, folderHandle)
+      setShareResult(result)
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Could not prepare PDF for WhatsApp.')
+    } finally {
+      setPdfBusy(null)
+    }
+  }
+
   return (
     <div className="animate-in fade-in duration-300 pb-8 px-4 md:px-6 pt-6">
-      <div className="flex items-center gap-4 mb-6">
+      <div className="flex flex-wrap items-center gap-4 mb-6">
         <Button variant="secondary" size="sm" onClick={() => navigate(-1)} className="h-9 px-3">
           <ArrowLeft size={16} className="mr-2" /> Back
         </Button>
         <h1 className="text-2xl font-bold tracking-tight text-slate-900">Invoice {bill.bill_number}</h1>
-        <div className="ml-auto flex items-center gap-2">
+        <div className="ml-auto flex flex-wrap items-center gap-2">
           <Button onClick={() => setPrinting(true)} className="flex items-center">
             <Printer size={16} className="mr-2" /> Print Invoice
           </Button>
-          <Button variant="secondary" onClick={() => window.open(`/api/billing/public-bills/${bill.public_token}/pdf/`, '_blank')} className="flex items-center">
-            <Download size={16} className="mr-2" /> Download PDF
+          <Button
+            variant="secondary"
+            disabled={pdfBusy !== null}
+            onClick={handleDownloadPdf}
+            className="flex items-center"
+          >
+            <Download size={16} className="mr-2" />
+            {pdfBusy === 'download' ? 'Downloading...' : 'Download PDF'}
           </Button>
-          <Button variant="secondary" onClick={() => {
-            const pdfUrl = `${window.location.origin}/api/billing/public-bills/${bill.public_token}/pdf/`
-            const text = `Hi ${bill.customer_name},\nHere is your invoice ${bill.bill_number}:\nPDF: ${pdfUrl}\nTotal: Rs ${parseFloat(bill.grand_total).toFixed(2)}\nPaid: Rs ${parseFloat(bill.paid_total || '0').toFixed(2)}\nDue: Rs ${parseFloat(bill.due_total).toFixed(2)}\nThank you!`
-            const phone = (bill.customer_phone || '').replace(/\D/g, '')
-            const normalizedPhone = phone ? (phone.length === 10 ? `91${phone}` : phone) : ''
-            window.open(normalizedPhone ? `https://wa.me/${normalizedPhone}?text=${encodeURIComponent(text)}` : `https://wa.me/?text=${encodeURIComponent(text)}`, '_blank')
-          }} className="flex items-center">
-            <MessageCircle size={16} className="mr-2" /> WhatsApp
+          <Button
+            variant="secondary"
+            disabled={pdfBusy !== null}
+            onClick={handleWhatsAppShare}
+            className="flex items-center text-emerald-700 border-emerald-200 hover:bg-emerald-50"
+          >
+            <MessageCircle size={16} className="mr-2" />
+            {pdfBusy === 'whatsapp' ? 'Attaching PDF...' : 'WhatsApp PDF'}
           </Button>
         </div>
+      </div>
+
+      <div className="w-full max-w-4xl mx-auto space-y-4 mb-4">
+        <ErrorBox message={actionError} />
+        <ShareStatusBanner result={shareResult} onDismiss={() => setShareResult(null)} />
+        {downloadNote && !shareResult && (
+          <div className="rounded-lg bg-sky-50 px-3 py-2 text-xs text-sky-900 ring-1 ring-sky-600/20">
+            {downloadNote}
+          </div>
+        )}
       </div>
 
       <Card className="w-full max-w-4xl mx-auto flex flex-col shadow-sm bg-white">

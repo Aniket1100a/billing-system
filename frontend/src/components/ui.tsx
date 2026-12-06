@@ -1,6 +1,52 @@
 import type { ReactNode } from 'react'
 import { useState } from 'react'
-import { AlertCircle, X } from 'lucide-react'
+import { AlertCircle, CheckCircle2, ExternalLink, X } from 'lucide-react'
+import type { ShareBillResult } from '../api'
+
+export function ShareStatusBanner({
+  result,
+  onDismiss,
+}: {
+  result: ShareBillResult | null
+  onDismiss: () => void
+}) {
+  if (!result || result.status === 'cancelled') return null
+
+  return (
+    <div
+      className="flex flex-wrap items-center justify-between gap-3 rounded-lg bg-emerald-50 p-3 text-sm text-emerald-900 ring-1 ring-emerald-600/20"
+      role="status"
+    >
+      <div className="flex items-start gap-2.5">
+        <CheckCircle2 size={16} className="text-emerald-600 shrink-0 mt-0.5" />
+        <p className="leading-relaxed">
+          {result.savedToFolder
+            ? `Saved ${result.filename} to folder "${result.savedToFolder}" and opened WhatsApp. Attach this PDF in the chat and send.`
+            : `Downloaded ${result.filename} and opened WhatsApp. Attach this PDF in the chat and send.`}
+        </p>
+      </div>
+      <div className="flex items-center gap-2 ml-auto">
+        <a
+          href={result.whatsappUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="inline-flex items-center gap-1.5 rounded-md bg-emerald-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-emerald-700"
+        >
+          {result.popupBlocked ? 'Open WhatsApp' : 'Reopen WhatsApp'}
+          <ExternalLink size={12} />
+        </a>
+        <button
+          type="button"
+          onClick={onDismiss}
+          aria-label="Dismiss notice"
+          className="rounded p-1 text-emerald-700 hover:bg-emerald-100"
+        >
+          <X size={14} />
+        </button>
+      </div>
+    </div>
+  )
+}
 
 export function PageHeader({ title, subtitle, children }: { title: string; subtitle?: string; children?: ReactNode }) {
   return (
