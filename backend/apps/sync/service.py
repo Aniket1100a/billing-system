@@ -42,7 +42,9 @@ def json_value(value):
 def serialize_instance(instance):
     payload = {}
     for field in instance._meta.concrete_fields:
-        if field.primary_key or field.name in {"sync_updated_at"}:
+        if field.primary_key or field.name in {
+            "sync_id", "sync_version", "sync_updated_at", "deleted_at", "source_device"
+        }:
             continue
         if field.name == "created_by" or field.name == "cancelled_by":
             continue
