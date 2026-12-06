@@ -150,7 +150,11 @@ SYNC_CLOUD_TOKEN = os.environ.get("SYNC_CLOUD_TOKEN", "")
 SYNC_DEVICE_ID = os.environ.get("SYNC_DEVICE_ID", "")
 SYNC_INTERVAL_SECONDS = int(os.environ.get("SYNC_INTERVAL_SECONDS", "300"))
 
-if not DEBUG:
+if DEPLOYMENT_MODE == "cloud" and not DEBUG:
     SECURE_SSL_REDIRECT = os.environ.get("DJANGO_SSL_REDIRECT", "1") == "1"
     SESSION_COOKIE_SECURE = True
     CSRF_COOKIE_SECURE = True
+else:
+    SECURE_SSL_REDIRECT = False
+    SESSION_COOKIE_SECURE = False
+    CSRF_COOKIE_SECURE = False
