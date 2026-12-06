@@ -94,3 +94,60 @@ class AuthTests(APITestCase):
         self.auth("staff")
         res = self.client.get("/api/reports/status/", HTTP_X_OWNER_PIN_TOKEN="forged")
         self.assertEqual(res.status_code, 403)
+
+
+class DataBackupTests(APITestCase):
+    def setUp(self):
+        self.owner = make_user("owner", "OWNER")
+        self.staff = make_user("staff", "STAFF")
+
+    def auth(self, username):
+        res = self.client.post("/api/auth/login/", {"username": username, "password": "Passw0rd!x"}, format="json")
+        self.assertEqual(res.status_code, 200)
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {res.data['access']}")
+
+    def test_staff_cannot_export_or_import_data(self):
+        self.auth("staff")
+        self.assertEqual(self.client.get("/api/auth/export-data/").status_code, 403)
+        self.assertEqual(self.client.post("/api/auth/import-data/", {"password": "Passw0rd!x", "backup": {}}, format="json").status_code, 403)
+
+    def test_owner_can_export_and_restore_backup(self):
+        from apps.billing.models import Customer
+
+        self.auth("owner")
+        customer = Customer.objects.create(name="Backup Customer", phone="9876543210", address="Backup Address")
+
+        exported = self.client.get("/api/auth/export-data/")
+        self.assertEqual(exported.status_code, 200)
+        backup = exported.json()
+        self.assertEqual(backup["format"], "shop-billing-backup")
+        self.assertGreaterEqual(backup["record_count"], 1)
+
+        customer.delete()
+        self.assertFalse(Customer.objects.filter(name="Backup Customer").exists())
+
+        restored = self.client.post("/api/auth/import-data/", {
+            "password": "Passw0rd!x",
+            "backup": backup,
+        }, format="json")
+        self.assertEqual(restored.status_code, 200, restored.data)
+        self.assertTrue(Customer.objects.filter(name="Backup Customer", phone="9876543210").exists())
+
+    def test_import_requires_correct_password(self):
+        self.auth("owner")
+        exported = self.client.get("/api/auth/export-data/")
+        backup = exported.json()
+
+        response = self.client.post("/api/auth/import-data/", {
+            "password": "wrong-password",
+            "backup": backup,
+        }, format="json")
+        self.assertEqual(response.status_code, 400)
+
+    def test_import_rejects_invalid_format(self):
+        self.auth("owner")
+        response = self.client.post("/api/auth/import-data/", {
+            "password": "Passw0rd!x",
+            "backup": {"format": "other-format", "version": 1, "records": []},
+        }, format="json")
+        self.assertEqual(response.status_code, 400)

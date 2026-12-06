@@ -3,7 +3,7 @@ import type { FormEvent } from 'react'
 import { api } from '../api'
 import { useAuth } from '../auth'
 import { ErrorBox, Field, PageHeader, Input, Button, Card } from '../components/ui'
-import { AlertTriangle } from 'lucide-react'
+import { AlertTriangle, Download, Upload } from 'lucide-react'
 
 interface ShopProfile {
   shop_name: string
@@ -24,6 +24,7 @@ export default function Settings() {
       <PageHeader title="Settings" subtitle="Manage your shop profile and application preferences" />
       <div className="max-w-3xl space-y-6">
         <ShopProfileSettings />
+        <DataBackup />
         <DangerZone />
       </div>
     </div>
@@ -97,6 +98,127 @@ function ShopProfileSettings() {
           </Button>
         </div>
       </form>
+    </Card>
+  )
+}
+
+function DataBackup() {
+  const [password, setPassword] = useState('')
+  const [backup, setBackup] = useState<Record<string, unknown> | null>(null)
+  const [fileName, setFileName] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [success, setSuccess] = useState('')
+
+  async function exportData() {
+    setBusy(true)
+    setError('')
+    setSuccess('')
+    try {
+      const data = await api<Record<string, unknown>>('/auth/export-data/')
+      const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' })
+      const url = URL.createObjectURL(blob)
+      const link = document.createElement('a')
+      const date = new Date().toISOString().slice(0, 10)
+      link.href = url
+      link.download = `shop-billing-backup-${date}.json`
+      document.body.appendChild(link)
+      link.click()
+      link.remove()
+      URL.revokeObjectURL(url)
+      setSuccess(`Backup exported successfully (${String(data.record_count ?? 0)} records).`)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not export data.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function importData(e: FormEvent) {
+    e.preventDefault()
+    if (!backup) {
+      setError('Please select a backup JSON file.')
+      return
+    }
+    if (!password) {
+      setError('Enter your login password to confirm import.')
+      return
+    }
+
+    setBusy(true)
+    setError('')
+    setSuccess('')
+    try {
+      const result = await api<{ detail: string; imported: number; rejected: unknown[] }>('/auth/import-data/', {
+        method: 'POST',
+        body: { password, backup },
+      })
+      setSuccess(`${result.detail} Imported ${result.imported} records.`)
+      setPassword('')
+      setBackup(null)
+      setFileName('')
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not import backup.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function selectFile(file: File | undefined) {
+    setError('')
+    setSuccess('')
+    setBackup(null)
+    setFileName(file?.name || '')
+    if (!file) return
+    try {
+      const parsed = JSON.parse(await file.text())
+      if (typeof parsed !== 'object' || parsed === null) throw new Error('Invalid backup file.')
+      setBackup(parsed)
+    } catch {
+      setError('The selected file is not valid JSON.')
+    }
+  }
+
+  return (
+    <Card className="p-6">
+      <h3 className="text-lg font-bold text-slate-900 mb-1">Backup & Restore</h3>
+      <p className="text-sm text-slate-500 mb-5">Export all shop data to a JSON file or restore a previous export.</p>
+
+      <ErrorBox message={error} />
+      {success && <div className="p-3 mb-4 rounded-md bg-emerald-50 border border-emerald-200 text-emerald-700 text-sm font-semibold">{success}</div>}
+
+      <div className="flex flex-col gap-4 md:flex-row md:items-start">
+        <div className="flex-1 rounded-lg border border-slate-200 p-4">
+          <h4 className="font-semibold text-slate-800 mb-2">Export data</h4>
+          <p className="text-xs text-slate-500 mb-3">Downloads customers, suppliers, products, bills, payments, purchases, stock movements, returns, and settings.</p>
+          <Button type="button" variant="secondary" onClick={exportData} disabled={busy}>
+            <Download size={16} className="mr-2" /> Export JSON Backup
+          </Button>
+        </div>
+
+        <form onSubmit={importData} className="flex-1 rounded-lg border border-amber-200 bg-amber-50/30 p-4">
+          <h4 className="font-semibold text-slate-800 mb-2">Import / Restore data</h4>
+          <p className="text-xs text-slate-500 mb-3">Import replaces the current business data. Export a backup first.</p>
+          <div className="space-y-3">
+            <Input
+              type="file"
+              accept="application/json,.json"
+              onChange={e => {
+                const input = e.target as HTMLInputElement
+                void selectFile(input.files?.[0])
+              }}
+              aria-label="Select backup file"
+            />
+            {fileName && <p className="text-xs text-slate-600 truncate">Selected: {fileName}</p>}
+            <Field label="Login Password">
+              <Input type="password" value={password} onChange={e => setPassword(e.target.value)} required placeholder="Confirm restore" />
+            </Field>
+            <Button type="submit" variant="secondary" disabled={busy || !backup || !password}>
+              <Upload size={16} className="mr-2" /> {busy ? 'Importing...' : 'Import & Replace Data'}
+            </Button>
+          </div>
+        </form>
+      </div>
     </Card>
   )
 }

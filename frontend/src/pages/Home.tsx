@@ -38,7 +38,7 @@ export default function HomePage() {
   const [summary, setSummary] = useState<HomeSummary | null>(null)
 
   useEffect(() => {
-    api<Product[]>('/inventory/products/low-stock/').then(setLow).catch(() => setLow([]))
+    api<Product[]>('/inventory/products/low-stock/').then((products) => setLow(products.slice(0, 5))).catch(() => setLow([]))
     api<Page<Customer>>('/billing/customers/?with_dues=1')
       .then((res) => setDues(res.results.slice(0, 5)))
       .catch(() => setDues([]))
@@ -119,13 +119,11 @@ export default function HomePage() {
             <div className="mb-4 flex items-center justify-between">
               <h2 className="flex items-center gap-2 text-base font-bold tracking-tight text-slate-900">
                 <AlertTriangle className="text-amber-500" size={20} />
-                Low Stock Alerts
+                Low/Out of Stock (Top 5)
               </h2>
-              {low.length > 0 && (
-                <Link to="/stock" className="flex items-center text-xs font-semibold text-sky-600 hover:text-sky-700">
-                  View all <ChevronRight size={14} />
-                </Link>
-              )}
+              <Link to="/stock" className="flex items-center text-xs font-semibold text-sky-600 hover:text-sky-700">
+                View all <ChevronRight size={14} />
+              </Link>
             </div>
 
             {low.length === 0 ? (

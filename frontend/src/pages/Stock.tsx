@@ -1,4 +1,4 @@
-import { Plus, Search, Package, Pencil } from 'lucide-react'
+import { Plus, Search, Package, Pencil, Filter } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import { api } from '../api'
@@ -13,10 +13,13 @@ export default function Stock() {
   const [editingProduct, setEditingProduct] = useState<Product | null>(null)
   const [error, setError] = useState('')
 
+  const [filterType, setFilterType] = useState<'ALL' | 'LOW' | 'OUT'>('ALL')
+  const [categoryFilter, setCategoryFilter] = useState('')
+
   const load = useCallback(async () => {
     try {
       const [p, c] = await Promise.all([
-        api<Page<Product>>(`/inventory/products/?page_size=500&search=${encodeURIComponent(search)}`),
+        api<Page<Product>>(`/inventory/products/?page_size=500&search=${encodeURIComponent(search)}${categoryFilter ? `&category=${encodeURIComponent(categoryFilter)}` : ''}${filterType === 'LOW' ? '&low_stock=1' : ''}`),
         api<Category[]>('/inventory/categories/'),
       ])
       setProducts(p.results)
@@ -25,12 +28,16 @@ export default function Stock() {
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not load products.')
     }
-  }, [search])
+  }, [search, categoryFilter, filterType])
 
   useEffect(() => {
     const t = setTimeout(load, 250) // wait a moment while the user is typing
     return () => clearTimeout(t)
   }, [load])
+
+  const visibleProducts = filterType === 'OUT'
+    ? products.filter(p => parseFloat(p.current_stock_base_units || '0') <= 0)
+    : products
 
   return (
     <div className="animate-in fade-in duration-300 pb-8">
@@ -58,14 +65,62 @@ export default function Stock() {
 
         <Card className="overflow-hidden shadow-sm">
           <div className="border-b border-slate-100 bg-slate-50/50 p-3">
-            <div className="relative max-w-md">
-              <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" size={16} />
-              <Input
-                className="pl-9 shadow-sm border-slate-200 text-sm"
-                placeholder="Search products by name or code..."
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-              />
+            <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+              <div className="relative w-full max-w-md">
+                <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" size={16} />
+                <Input
+                  className="pl-9 shadow-sm border-slate-200 text-sm"
+                  placeholder="Search products by name or code..."
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                />
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="flex items-center gap-1.5 text-slate-500 text-xs font-semibold mr-1">
+                  <Filter size={14} /> Filter
+                </div>
+
+                <Select
+                  value={categoryFilter}
+                  onChange={(e) => setCategoryFilter(e.target.value)}
+                  className="h-9 w-full sm:w-40"
+                >
+                  <option value="">All Categories</option>
+                  {categories.map(category => (
+                    <option key={category.id} value={String(category.id)}>{category.name}</option>
+                  ))}
+                </Select>
+
+                <div className="flex items-center gap-1 rounded-lg bg-slate-200/60 p-1 text-xs font-semibold">
+                  {([
+                    ['ALL', 'All'],
+                    ['LOW', 'Low Stock'],
+                    ['OUT', 'Out of Stock'],
+                  ] as const).map(([value, label]) => (
+                    <button
+                      key={value}
+                      type="button"
+                      onClick={() => setFilterType(value)}
+                      className={`px-3 py-1.5 rounded-md transition-all ${filterType === value ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'}`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+
+                {(filterType !== 'ALL' || categoryFilter) && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className="h-9"
+                    onClick={() => { setFilterType('ALL'); setCategoryFilter('') }}
+                  >
+                    Clear
+                  </Button>
+                )}
+              </div>
             </div>
           </div>
 
@@ -80,7 +135,7 @@ export default function Stock() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 bg-white">
-                {products.map((p) => (
+                {visibleProducts.map((p) => (
                   <tr key={p.id} className="transition-colors hover:bg-slate-50/60">
                     <td className="px-4 py-2.5">
                       <div className="flex items-center gap-3">
@@ -111,7 +166,7 @@ export default function Stock() {
                     </td>
                   </tr>
                 ))}
-                {products.length === 0 && (
+                {visibleProducts.length === 0 && (
                   <tr>
                     <td colSpan={4} className="px-4 py-10 text-center">
                       <div className="flex flex-col items-center justify-center text-slate-400">

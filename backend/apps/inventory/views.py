@@ -44,7 +44,7 @@ class ProductViewSet(viewsets.ModelViewSet):
     @action(detail=False, methods=["get"], url_path="low-stock", pagination_class=None)
     def low_stock(self, request):
         """Items at or below their minimum stock level (Home screen widget)."""
-        products = Product.objects.low_stock().select_related("category").order_by("name")
+        products = Product.objects.low_stock().select_related("category").order_by("current_stock_base_units", "name")
         return Response(self.get_serializer(products, many=True).data)
 
 
