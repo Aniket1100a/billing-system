@@ -1,4 +1,4 @@
-import { ArrowLeft, Printer } from 'lucide-react'
+import { ArrowLeft, Printer, Download, MessageCircle } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
 import { api } from '../api'
@@ -30,9 +30,21 @@ export default function BillView() {
           <ArrowLeft size={16} className="mr-2" /> Back
         </Button>
         <h1 className="text-2xl font-bold tracking-tight text-slate-900">Invoice {bill.bill_number}</h1>
-        <div className="ml-auto">
-          <Button onClick={() => setPrinting(true)}>
+        <div className="ml-auto flex items-center gap-2">
+          <Button onClick={() => setPrinting(true)} className="flex items-center">
             <Printer size={16} className="mr-2" /> Print Invoice
+          </Button>
+          <Button variant="secondary" onClick={() => window.open(`/api/billing/public-bills/${bill.public_token}/pdf/`, '_blank')} className="flex items-center">
+            <Download size={16} className="mr-2" /> Download PDF
+          </Button>
+          <Button variant="secondary" onClick={() => {
+            const pdfUrl = `${window.location.origin}/api/billing/public-bills/${bill.public_token}/pdf/`
+            const text = `Hi ${bill.customer_name},\nHere is your invoice ${bill.bill_number}:\nPDF: ${pdfUrl}\nTotal: Rs ${parseFloat(bill.grand_total).toFixed(2)}\nPaid: Rs ${parseFloat(bill.paid_total || '0').toFixed(2)}\nDue: Rs ${parseFloat(bill.due_total).toFixed(2)}\nThank you!`
+            const phone = (bill.customer_phone || '').replace(/\D/g, '')
+            const normalizedPhone = phone ? (phone.length === 10 ? `91${phone}` : phone) : ''
+            window.open(normalizedPhone ? `https://wa.me/${normalizedPhone}?text=${encodeURIComponent(text)}` : `https://wa.me/?text=${encodeURIComponent(text)}`, '_blank')
+          }} className="flex items-center">
+            <MessageCircle size={16} className="mr-2" /> WhatsApp
           </Button>
         </div>
       </div>

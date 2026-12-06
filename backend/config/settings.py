@@ -8,6 +8,7 @@ No code change is needed (standard ORM only).
 import os
 from datetime import timedelta
 from pathlib import Path
+import sys
 
 import dj_database_url
 from dotenv import load_dotenv
@@ -75,12 +76,18 @@ TEMPLATES = [
 
 WSGI_APPLICATION = "config.wsgi.application"
 
+IS_TEST_RUN = "test" in sys.argv
+
 DATABASES = {
     "default": dj_database_url.config(
         default=(
-            NEON_DATABASE_URL
-            if DEPLOYMENT_MODE == "cloud" and NEON_DATABASE_URL
-            else os.environ.get("APP_DATABASE_URL", f"sqlite:///{BASE_DIR / 'db.sqlite3'}")
+            f"sqlite:///{BASE_DIR / 'test.sqlite3'}"
+            if IS_TEST_RUN
+            else (
+                NEON_DATABASE_URL
+                if DEPLOYMENT_MODE == "cloud" and NEON_DATABASE_URL
+                else os.environ.get("APP_DATABASE_URL", f"sqlite:///{BASE_DIR / 'db.sqlite3'}")
+            )
         ),
         conn_max_age=600,
         conn_health_checks=True,

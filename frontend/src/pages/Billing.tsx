@@ -1,4 +1,4 @@
-import { Plus, Search, ReceiptText, Printer, MessageCircle, X, Trash2, FileText } from 'lucide-react'
+import { Plus, Search, ReceiptText, Printer, MessageCircle, X, Trash2, FileText, Download } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import { api } from '../api'
@@ -11,6 +11,7 @@ interface Bill {
   id: number
   bill_number: string
   customer_name: string
+  customer_phone?: string
   grand_total: string
   paid_total: string
   due_total: string
@@ -173,8 +174,16 @@ export default function Billing() {
                           <Printer size={16} />
                         </Button>
                         <Button variant="ghost" size="sm" onClick={() => {
-                          const text = `Hi ${b.customer_name},\nHere is your bill ${b.bill_number} summary:\nTotal: Rs ${parseFloat(b.grand_total).toFixed(2)}\nPaid: Rs ${parseFloat(b.paid_total || '0').toFixed(2)}\nDue: Rs ${parseFloat(b.due_total).toFixed(2)}\nThank you!`;
-                          window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, '_blank');
+                          window.open(`/api/billing/public-bills/${b.public_token}/pdf/`, '_blank')
+                        }} title="Download PDF" className="h-8 w-8 p-0">
+                          <Download size={16} />
+                        </Button>
+                        <Button variant="ghost" size="sm" onClick={() => {
+                          const pdfUrl = `${window.location.origin}/api/billing/public-bills/${b.public_token}/pdf/`
+                          const text = `Hi ${b.customer_name},\nHere is your invoice ${b.bill_number}:\nPDF: ${pdfUrl}\nTotal: Rs ${parseFloat(b.grand_total).toFixed(2)}\nPaid: Rs ${parseFloat(b.paid_total || '0').toFixed(2)}\nDue: Rs ${parseFloat(b.due_total).toFixed(2)}\nThank you!`
+                          const phone = (b.customer_phone || '').replace(/\D/g, '')
+                          const normalizedPhone = phone ? (phone.length === 10 ? `91${phone}` : phone) : ''
+                          window.open(normalizedPhone ? `https://wa.me/${normalizedPhone}?text=${encodeURIComponent(text)}` : `https://wa.me/?text=${encodeURIComponent(text)}`, '_blank')
                         }} title="Send via WhatsApp" className="h-8 w-8 p-0 text-emerald-600 hover:text-emerald-700 hover:bg-emerald-50">
                           <MessageCircle size={16} />
                         </Button>

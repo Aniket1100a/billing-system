@@ -2,7 +2,7 @@ from rest_framework.test import APITestCase
 
 from apps.accounts.models import User
 
-from .models import Customer
+from .models import Customer, Bill
 
 
 class CustomerApiTests(APITestCase):
@@ -37,3 +37,36 @@ class CustomerApiTests(APITestCase):
         Customer.objects.create(name="C", phone="9123456783", address="X", current_due_balance=0)
         res = self.client.get("/api/billing/customers/?with_dues=1")
         self.assertEqual([c["name"] for c in res.data["results"]], ["B", "A"])
+
+
+class BillPdfTests(APITestCase):
+    def setUp(self):
+        self.customer = Customer.objects.create(name="PDF Customer", phone="9876543210", address="Test Address")
+        self.bill = Bill.objects.create(
+            bill_number="INV-2026-0001",
+            customer=self.customer,
+            subtotal=100,
+            tax_total=0,
+            grand_total=100,
+            paid_total=100,
+            due_total=0,
+        )
+
+    def test_public_pdf_is_accessible_with_public_token(self):
+        self.client.logout()
+        res = self.client.get(f"/api/billing/public-bills/{self.bill.public_token}/pdf/")
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(res["Content-Type"], "application/pdf")
+        self.assertTrue(res.content.startswith(b"%PDF-"))
+
+    def test_bill_pdf_action_requires_login(self):
+        res = self.client.get(f"/api/billing/bills/{self.bill.id}/pdf/")
+        self.assertEqual(res.status_code, 401)
+
+    def test_authenticated_bill_pdf_action_returns_pdf(self):
+        user = User.objects.create_user("pdf-owner", password="Passw0rd!x", role="OWNER")
+        self.client.force_authenticate(user)
+        res = self.client.get(f"/api/billing/bills/{self.bill.id}/pdf/")
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(res["Content-Type"], "application/pdf")
+        self.assertTrue(res.content.startswith(b"%PDF-"))

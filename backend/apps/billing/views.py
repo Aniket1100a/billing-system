@@ -1,10 +1,15 @@
 from django.db.models import Q
+from django.http import HttpResponse
+from django.shortcuts import get_object_or_404
 from rest_framework import viewsets
 from rest_framework.decorators import action
 from rest_framework.response import Response
+from rest_framework.permissions import IsAuthenticated, AllowAny
+from rest_framework.views import APIView
 
 from .models import Customer, Bill, Payment
 from .serializers import CustomerSerializer, BillSerializer
+from apps.inventory.models import Supplier, Product
 
 class CustomerViewSet(viewsets.ModelViewSet):
     """Customers are never deleted (their bills and ledger must stay intact)."""
@@ -79,6 +84,32 @@ class BillViewSet(viewsets.ModelViewSet):
             qs = qs.filter(customer_id=customer)
         return qs.order_by("-created_at", "-id")
 
+    @action(detail=True, methods=["get"])
+    def pdf(self, request, pk=None):
+        bill = self.get_object()
+        from .pdf import generate_bill_pdf
+
+        pdf_bytes = generate_bill_pdf(bill)
+        response = HttpResponse(pdf_bytes, content_type="application/pdf")
+        response["Content-Disposition"] = f'attachment; filename="{bill.bill_number}.pdf"'
+        return response
+
+class PublicBillPdfView(APIView):
+    authentication_classes = []
+    permission_classes = [AllowAny]
+
+    def get(self, request, public_token):
+        bill = get_object_or_404(Bill.objects.select_related("customer").prefetch_related("items__product"), public_token=public_token)
+        if bill.status != "ACTIVE":
+            return HttpResponse("This bill is cancelled.", status=404, content_type="text/plain")
+
+        from .pdf import generate_bill_pdf
+
+        pdf_bytes = generate_bill_pdf(bill)
+        response = HttpResponse(pdf_bytes, content_type="application/pdf")
+        response["Content-Disposition"] = f'inline; filename="{bill.bill_number}.pdf"'
+        return response
+
 from .serializers import PaymentSerializer
 class PaymentViewSet(viewsets.ModelViewSet):
     serializer_class = PaymentSerializer
@@ -104,9 +135,6 @@ class SalesReturnViewSet(viewsets.ModelViewSet):
 
 from django.db.models import Sum, F, ExpressionWrapper, DecimalField
 from django.utils import timezone
-from rest_framework.views import APIView
-from rest_framework.permissions import IsAuthenticated
-from apps.inventory.models import Supplier, Product
 
 class HomeSummaryView(APIView):
     permission_classes = [IsAuthenticated]

@@ -11,4 +11,5 @@ router.register("returns", views.SalesReturnViewSet, basename="sales-return")
 
 urlpatterns = router.urls + [
     path("home-summary/", views.HomeSummaryView.as_view(), name="home-summary"),
+    path("public-bills/<uuid:public_token>/pdf/", views.PublicBillPdfView.as_view(), name="public-bill-pdf"),
 ]
