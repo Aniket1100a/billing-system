@@ -44,6 +44,9 @@ class SyncPushView(APIView):
                         rejection["missing"] = result["missing"]
                     if result.get("error"):
                         rejection["error"] = str(result["error"])
+                    for key in ("reason", "existing_version", "incoming_version"):
+                        if key in result:
+                            rejection[key] = result[key]
                     rejected.append(rejection)
             except Exception as exc:
                 rejected.append({"sync_id": record.get("sync_id"), "error": str(exc)})

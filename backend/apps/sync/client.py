@@ -74,6 +74,16 @@ def push_pending(device_id, batch_size=500):
             missing = rejection.get("missing")
             if isinstance(missing, list) and missing:
                 item.last_error = "Cloud is waiting for related records: " + ", ".join(map(str, missing))
+            elif (
+                rejection.get("status") == "conflict"
+                and rejection.get("existing_version") is not None
+                and rejection.get("incoming_version") is not None
+            ):
+                item.last_error = (
+                    f"Conflict: cloud version {rejection['existing_version']} "
+                    f"vs device version {rejection['incoming_version']} "
+                    f"({rejection.get('reason', 'version mismatch')})"
+                )
             else:
                 item.last_error = str(
                     rejection.get("error")
