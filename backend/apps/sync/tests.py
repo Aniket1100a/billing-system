@@ -52,6 +52,41 @@ class SyncRejectionTests(APITestCase):
         )
 
     @override_settings(SYNC_CLOUD_TOKEN="test-token")
+    def test_push_response_preserves_conflict_versions(self):
+        sync_id = str(uuid.uuid4())
+        with patch(
+            "apps.sync.service.apply_cloud_record",
+            return_value={
+                "status": "conflict",
+                "sync_id": sync_id,
+                "reason": "cloud_version_newer",
+                "existing_version": 3,
+                "incoming_version": 2,
+            },
+        ):
+            response = self.client.post(
+                "/api/sync/push/",
+                {
+                    "device_id": "test-device",
+                    "records": [{"sync_id": sync_id, "model": "inventory.supplier"}],
+                },
+                format="json",
+                HTTP_X_SYNC_TOKEN="test-token",
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            response.data["rejected"],
+            [{
+                "sync_id": sync_id,
+                "status": "conflict",
+                "reason": "cloud_version_newer",
+                "existing_version": 3,
+                "incoming_version": 2,
+            }],
+        )
+
+    @override_settings(SYNC_CLOUD_TOKEN="test-token")
     def test_push_response_preserves_missing_related_records(self):
         sync_id = str(uuid.uuid4())
         with patch(
@@ -96,3 +131,30 @@ class SyncRejectionTests(APITestCase):
         item.refresh_from_db()
         self.assertEqual(item.status, SyncOutbox.STATUS_FAILED)
         self.assertEqual(item.last_error, "Cloud is waiting for related records: category")
+
+    @patch("apps.sync.client.post_json")
+    def test_push_pending_saves_conflict_versions(self, post_json):
+        item = SyncOutbox.objects.create(
+            model_label="inventory.supplier",
+            sync_id=uuid.uuid4(),
+            payload={"payload": {"name": "Supplier"}},
+            sync_version=2,
+        )
+        post_json.return_value = {
+            "accepted": [],
+            "rejected": [{
+                "sync_id": str(item.sync_id),
+                "status": "conflict",
+                "reason": "cloud_version_newer",
+                "existing_version": 3,
+                "incoming_version": 2,
+            }],
+        }
+
+        push_pending("test-device")
+
+        item.refresh_from_db()
+        self.assertEqual(
+            item.last_error,
+            "Conflict: cloud version 3 vs device version 2 (cloud_version_newer)",
+        )

@@ -128,7 +128,13 @@ def apply_cloud_record(record):
                 local_version=current.sync_version, cloud_version=incoming_version,
                 local_payload=serialize_instance(current), cloud_payload=record.get("payload", {}),
             )
-            return {"status": "conflict", "sync_id": sync_id}
+            return {
+                "status": "conflict",
+                "sync_id": sync_id,
+                "reason": "cloud_version_newer",
+                "existing_version": current.sync_version,
+                "incoming_version": incoming_version,
+            }
         if (
             not category_identity_match
             and current.sync_version == incoming_version
@@ -140,7 +146,13 @@ def apply_cloud_record(record):
                     local_version=current.sync_version, cloud_version=incoming_version,
                     local_payload=serialize_instance(current), cloud_payload=record.get("payload", {}),
                 )
-                return {"status": "conflict", "sync_id": sync_id}
+                return {
+                    "status": "conflict",
+                    "sync_id": sync_id,
+                    "reason": "same_version_different_payload",
+                    "existing_version": current.sync_version,
+                    "incoming_version": incoming_version,
+                }
 
     values = {}
     unresolved_foreign_keys = []
