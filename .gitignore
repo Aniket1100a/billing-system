@@ -1,0 +1,14 @@
+.venv/
+__pycache__/
+*.pyc
+db.sqlite3
+test.sqlite3
+staticfiles/
+node_modules/
+dist/
+.env
+.artifacts/
+.idea/
+.vscode/
+.neon
+.env.local
