@@ -1,4 +1,4 @@
-import { Plus, Search, Truck, X, Trash2, FileText, IndianRupee } from 'lucide-react'
+import { Plus, Search, Truck, X, Trash2, FileText, IndianRupee, Pencil } from 'lucide-react'
 import { PaymentModal } from '../components/ui'
 import { useCallback, useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
@@ -19,6 +19,17 @@ interface Purchase {
   status: string
   note: string
   created_at: string
+  allocated_amount?: string
+  items?: PurchaseLine[]
+}
+
+interface PurchaseLine {
+  id: number
+  product: number
+  product_name: string
+  unit_type: string
+  quantity: string
+  buying_price: string
 }
 
 interface Supplier {
@@ -34,6 +45,8 @@ export default function Purchases() {
   const [search, setSearch] = useState('')
   const [filterType, setFilterType] = useState<'ALL' | 'DUE' | 'PAID'>('ALL')
   const [showForm, setShowForm] = useState(false)
+  const [editingPurchase, setEditingPurchase] = useState<Purchase | null>(null)
+  const [editLoading, setEditLoading] = useState<number | null>(null)
   const [paymentSupplier, setPaymentSupplier] = useState<Purchase | null>(null)
   const [error, setError] = useState('')
 
@@ -62,6 +75,20 @@ export default function Purchases() {
     load()
   }, [load])
 
+  async function editPurchase(id: number) {
+    setEditLoading(id)
+    setError('')
+    try {
+      const purchase = await api<Purchase>(`/inventory/purchases/${id}/`)
+      setEditingPurchase(purchase)
+      setShowForm(true)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not load the purchase.')
+    } finally {
+      setEditLoading(null)
+    }
+  }
+
   const filteredPurchases = purchases.filter(p => {
     const due = parseFloat(p.due_amount || '0')
     if (filterType === 'DUE' && due <= 0) return false
@@ -79,7 +106,10 @@ export default function Purchases() {
   return (
     <div className="animate-in fade-in duration-300 pb-8">
       <PageHeader title="Purchases" subtitle="Manage stock purchases from suppliers">
-        <Button size="sm" onClick={() => setShowForm(!showForm)}>
+        <Button size="sm" onClick={() => {
+          setShowForm(!showForm)
+          setEditingPurchase(null)
+        }}>
           <Plus size={16} className={showForm ? 'rotate-45 transition-transform' : 'transition-transform'} />
           {showForm ? 'Cancel' : 'Add Purchase'}
         </Button>
@@ -91,10 +121,12 @@ export default function Purchases() {
         {showForm && (
           <div className="animate-in slide-in-from-top-4 fade-in duration-300">
             <NewPurchase
+              key={editingPurchase?.id ?? 'new'}
               suppliers={suppliers}
               products={products}
-              onSaved={() => { setShowForm(false); load() }}
-              onCancel={() => setShowForm(false)}
+              purchase={editingPurchase ?? undefined}
+              onSaved={() => { setShowForm(false); setEditingPurchase(null); load() }}
+              onCancel={() => { setShowForm(false); setEditingPurchase(null) }}
               onSupplierAdded={load}
             />
           </div>
@@ -205,6 +237,15 @@ export default function Purchases() {
                         </Button>
                         <Button
                           variant="ghost" size="sm"
+                          className="h-8 w-8 p-0 text-sky-600 hover:text-sky-700 hover:bg-sky-50"
+                          title="Edit Purchase"
+                          disabled={editLoading === p.id || p.status !== 'ACTIVE'}
+                          onClick={() => editPurchase(p.id)}
+                        >
+                          <Pencil size={16} />
+                        </Button>
+                        <Button
+                          variant="ghost" size="sm"
                           className="h-8 w-8 p-0 text-emerald-600 hover:text-emerald-700 hover:bg-emerald-50"
                           disabled={parseFloat(p.due_amount) <= 0}
                           title="Clear Due"
@@ -236,26 +277,35 @@ export default function Purchases() {
   )
 }
 
-function NewPurchase({ suppliers, products, onSaved, onCancel, onSupplierAdded }: {
+function NewPurchase({ suppliers, products, purchase, onSaved, onCancel, onSupplierAdded }: {
   suppliers: Supplier[]
   products: Product[]
+  purchase?: Purchase
   onSaved: () => void
   onCancel: () => void
   onSupplierAdded: () => Promise<void> | void
 }) {
-  const [supplier, setSupplier] = useState('')
-  const [billNo, setBillNo] = useState('')
-  const [date, setDate] = useState(new Date().toISOString().split('T')[0])
-  const [paid, setPaid] = useState('')
-  const [note, setNote] = useState('')
+  const [supplier, setSupplier] = useState(() => purchase ? String(purchase.supplier) : '')
+  const [billNo, setBillNo] = useState(() => purchase?.supplier_bill_no ?? '')
+  const [date, setDate] = useState(() => purchase?.purchase_date ?? new Date().toISOString().split('T')[0])
+  const [paid, setPaid] = useState(() => purchase?.paid_amount ?? '')
+  const [note, setNote] = useState(() => purchase?.note ?? '')
 
   const [isAddingSupplier, setIsAddingSupplier] = useState(false)
   const [newSup, setNewSup] = useState({ name: '', phone: '', address: '', gstin: '' })
   const [supBusy, setSupBusy] = useState(false)
 
-  const [items, setItems] = useState<{ id: number; product: string; unit_type: string; quantity: string; buying_price: string }[]>([
-    { id: Date.now(), product: '', unit_type: 'BASE', quantity: '', buying_price: '' }
-  ])
+  const [items, setItems] = useState<{ id: number; product: string; unit_type: string; quantity: string; buying_price: string }[]>(() =>
+    purchase?.items?.length
+      ? purchase.items.map(item => ({
+          id: item.id,
+          product: String(item.product),
+          unit_type: item.unit_type,
+          quantity: item.quantity,
+          buying_price: item.buying_price
+        }))
+      : [{ id: Date.now(), product: '', unit_type: 'BASE', quantity: '', buying_price: '' }]
+  )
 
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -337,7 +387,10 @@ function NewPurchase({ suppliers, products, onSaved, onCancel, onSupplierAdded }
     }
 
     try {
-      await api('/inventory/purchases/', { method: 'POST', body })
+      await api(purchase ? `/inventory/purchases/${purchase.id}/` : '/inventory/purchases/', {
+        method: purchase ? 'PUT' : 'POST',
+        body
+      })
       onSaved()
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not save the purchase.')
@@ -350,8 +403,10 @@ function NewPurchase({ suppliers, products, onSaved, onCancel, onSupplierAdded }
     <Card className="p-5 border-emerald-100 bg-emerald-50/20">
       <div className="flex justify-between items-center mb-5">
         <div>
-          <h2 className="text-lg font-bold text-slate-900">Add New Purchase</h2>
-          <p className="text-xs text-slate-500 mt-0.5">Record a new purchase to update your stock instantly.</p>
+          <h2 className="text-lg font-bold text-slate-900">{purchase ? 'Edit Purchase' : 'Add New Purchase'}</h2>
+          <p className="text-xs text-slate-500 mt-0.5">
+            {purchase ? 'Update this bill and its stock entries.' : 'Record a new purchase to update your stock instantly.'}
+          </p>
         </div>
         <Button variant="ghost" size="sm" onClick={onCancel} className="h-8 w-8 p-0 text-slate-400 hover:bg-slate-200">
           <X size={18} />
@@ -368,7 +423,12 @@ function NewPurchase({ suppliers, products, onSaved, onCancel, onSupplierAdded }
               <div className="flex gap-2 items-end">
                 <div className="flex-1">
                   <Field label="Supplier">
-                    <Select value={supplier} onChange={(e) => setSupplier(e.target.value)} required>
+                    <Select
+                      value={supplier}
+                      onChange={(e) => setSupplier(e.target.value)}
+                      required
+                      disabled={parseFloat(purchase?.allocated_amount || '0') > 0}
+                    >
                       <option value="">Select Supplier...</option>
                       {suppliers.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
                     </Select>
@@ -494,7 +554,7 @@ function NewPurchase({ suppliers, products, onSaved, onCancel, onSupplierAdded }
               <div>
                 <p className="text-xs text-slate-500 uppercase font-bold tracking-wider mb-1">Amount Paid</p>
                 <Input
-                  type="number" step="0.01" min="0" max={totalAmount}
+                  type="number" step="0.01" min={purchase?.allocated_amount || '0'} max={totalAmount}
                   value={paid} onChange={(e) => {
                     const val = parseFloat(e.target.value)
                     if (val < 0) setPaid('0')
@@ -514,7 +574,7 @@ function NewPurchase({ suppliers, products, onSaved, onCancel, onSupplierAdded }
           </div>
 
           <Button size="lg" disabled={busy || !supplier || items.length === 0}>
-            {busy ? 'Saving...' : 'Complete Purchase'}
+            {busy ? 'Saving...' : purchase ? 'Save Changes' : 'Complete Purchase'}
           </Button>
         </div>
       </form>

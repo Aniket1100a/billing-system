@@ -3,7 +3,7 @@ import datetime
 
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import transaction
-from django.db.models import Max
+from django.db.models import Max, Sum
 from rest_framework import serializers
 
 from apps.accounts.validators import validate_unique_phone
@@ -159,15 +159,24 @@ class PurchaseItemSerializer(serializers.ModelSerializer):
 class PurchaseSerializer(serializers.ModelSerializer):
     supplier_name = serializers.CharField(source="supplier.name", read_only=True)
     items = PurchaseItemSerializer(many=True)
+    allocated_amount = serializers.SerializerMethodField()
 
     class Meta:
         model = Purchase
         fields = [
             "id", "supplier", "supplier_name", "supplier_bill_no", "purchase_date",
             "total_amount", "paid_amount", "due_amount", "status", "note",
-            "items", "created_at"
+            "items", "allocated_amount", "created_at"
         ]
         read_only_fields = ["total_amount", "due_amount", "status", "created_at"]
+
+    def get_allocated_amount(self, obj):
+        return obj.allocations.aggregate(total=Sum("allocated_amount"))["total"] or Decimal("0.00")
+
+    def validate_paid_amount(self, value):
+        if value < 0:
+            raise serializers.ValidationError("Paid amount cannot be negative.")
+        return value
 
     def validate_items(self, value):
         if not value:
@@ -181,6 +190,8 @@ class PurchaseSerializer(serializers.ModelSerializer):
         # Calculate amounts
         total_amount = sum((item['quantity'] * item['buying_price']) for item in items_data)
         paid_amount = validated_data.get('paid_amount', Decimal('0'))
+        if paid_amount > total_amount:
+            raise serializers.ValidationError({"paid_amount": "Paid amount cannot exceed the purchase total."})
         due_amount = total_amount - paid_amount
 
         # If supplier_bill_no is missing, auto-generate one — format: PUR-YYYY-NNNN
@@ -256,6 +267,159 @@ class PurchaseSerializer(serializers.ModelSerializer):
             )
 
         return purchase
+
+    @transaction.atomic
+    def update(self, instance, validated_data):
+        instance = Purchase.objects.select_for_update().get(pk=instance.pk)
+        if instance.status != DocStatus.ACTIVE:
+            raise serializers.ValidationError("Cancelled purchases cannot be edited.")
+
+        items_data = validated_data.pop("items", None)
+        new_supplier = validated_data.get("supplier", instance.supplier)
+        allocated_amount = instance.allocations.aggregate(
+            total=Sum("allocated_amount")
+        )["total"] or Decimal("0.00")
+        if new_supplier.pk != instance.supplier_id and allocated_amount > 0:
+            raise serializers.ValidationError({
+                "supplier": "The supplier cannot be changed after payments have been allocated."
+            })
+
+        paid_amount = validated_data.get("paid_amount", instance.paid_amount)
+        if paid_amount < allocated_amount:
+            raise serializers.ValidationError({
+                "paid_amount": "Paid amount cannot be less than payments already allocated to this purchase."
+            })
+
+        if items_data is None:
+            total_amount = instance.total_amount
+            prepared_items = None
+        else:
+            total_amount = sum((item["quantity"] * item["buying_price"]) for item in items_data)
+            prepared_items = []
+
+        if paid_amount > total_amount:
+            raise serializers.ValidationError({"paid_amount": "Paid amount cannot exceed the purchase total."})
+        due_amount = total_amount - paid_amount
+
+        old_items = list(instance.items.select_related("product"))
+        if prepared_items is not None:
+            product_ids = {item.product_id for item in old_items}
+            product_ids.update(item["product"].pk for item in items_data)
+            products = Product.objects.select_for_update().filter(pk__in=product_ids).order_by("pk")
+            products_by_id = {product.pk: product for product in products}
+
+            old_quantities = {}
+            for old_item in old_items:
+                old_quantities[old_item.product_id] = (
+                    old_quantities.get(old_item.product_id, Decimal("0")) + old_item.base_units_added
+                )
+
+            new_quantities = {}
+            for item_data in items_data:
+                product = products_by_id[item_data["product"].pk]
+                quantity = item_data["quantity"]
+                unit_type = item_data["unit_type"]
+                buying_price = item_data["buying_price"]
+                base_units_added = product.to_base_units(quantity, unit_type)
+                if unit_type == "SUB_PACK":
+                    cost_per_base_unit = buying_price / product.sub_conversion_factor
+                elif unit_type == "PACK":
+                    cost_per_base_unit = buying_price / product.conversion_factor
+                else:
+                    cost_per_base_unit = buying_price
+
+                prepared_items.append({
+                    "product": product,
+                    "unit_type": unit_type,
+                    "quantity": quantity,
+                    "buying_price": buying_price,
+                    "base_units_added": base_units_added,
+                    "cost_per_base_unit": cost_per_base_unit,
+                    "line_total": quantity * buying_price,
+                })
+                new_quantities[product.pk] = (
+                    new_quantities.get(product.pk, Decimal("0")) + base_units_added
+                )
+
+            for product_id, product in products_by_id.items():
+                old_quantity = old_quantities.get(product_id, Decimal("0"))
+                new_quantity = new_quantities.get(product_id, Decimal("0"))
+                final_quantity = product.current_stock_base_units - old_quantity + new_quantity
+                if final_quantity < 0:
+                    raise serializers.ValidationError({
+                        "items": (
+                            f"'{product.name}' does not have enough stock to apply this edit. "
+                            f"Available stock: {product.stock_display()}."
+                        )
+                    })
+
+                # Reverse the old receipt value before averaging the replacement lines.
+                remaining_quantity = max(product.current_stock_base_units - old_quantity, Decimal("0"))
+                product.current_stock_base_units = remaining_quantity
+                for item_data in prepared_items:
+                    if item_data["product"].pk != product_id:
+                        continue
+                    added_quantity = item_data["base_units_added"]
+                    if added_quantity > 0:
+                        new_quantity_for_wac = product.current_stock_base_units + added_quantity
+                        product.current_wac = (
+                            product.current_stock_base_units * product.current_wac
+                            + added_quantity * item_data["cost_per_base_unit"]
+                        ) / new_quantity_for_wac
+                        product.current_stock_base_units = new_quantity_for_wac
+
+                product.current_stock_base_units = final_quantity
+                product.save(update_fields=["current_stock_base_units", "current_wac"])
+
+            for old_item in old_items:
+                StockMovement.objects.create(
+                    product=products_by_id[old_item.product_id],
+                    movement_type=MovementType.CANCEL_RESTORE,
+                    quantity_base_units=-old_item.base_units_added,
+                    reference_id=f"PURCHASE:{instance.pk}",
+                    note="Purchase edit reversal",
+                    created_by=self.context["request"].user,
+                )
+
+            for old_item in old_items:
+                old_item.delete()
+
+            instance._prefetched_objects_cache = {}
+
+        old_supplier = instance.supplier
+        supplier_ids = {old_supplier.pk, new_supplier.pk}
+        locked_suppliers = Supplier.objects.select_for_update().filter(pk__in=supplier_ids)
+        suppliers_by_id = {supplier.pk: supplier for supplier in locked_suppliers}
+        old_supplier = suppliers_by_id[old_supplier.pk]
+        new_supplier = suppliers_by_id[new_supplier.pk]
+
+        old_supplier.current_due_balance -= instance.due_amount
+        old_supplier.save(update_fields=["current_due_balance"])
+
+        for field, value in validated_data.items():
+            setattr(instance, field, value)
+        instance.total_amount = total_amount
+        instance.paid_amount = paid_amount
+        instance.due_amount = due_amount
+        instance.save()
+
+        new_supplier.current_due_balance += due_amount
+        new_supplier.save(update_fields=["current_due_balance"])
+
+        if prepared_items is not None:
+            for item_data in prepared_items:
+                product = item_data["product"]
+                PurchaseItem.objects.create(purchase=instance, **item_data)
+                StockMovement.objects.create(
+                    product=product,
+                    movement_type=MovementType.PURCHASE,
+                    quantity_base_units=item_data["base_units_added"],
+                    reference_id=f"PURCHASE:{instance.pk}",
+                    note=instance.note,
+                    created_by=self.context["request"].user,
+                )
+
+        return instance
 
 class SupplierPaymentSerializer(serializers.ModelSerializer):
     class Meta:

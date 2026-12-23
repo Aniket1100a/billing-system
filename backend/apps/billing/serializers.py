@@ -21,11 +21,39 @@ class CustomerSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError(exc.messages)
 
 import datetime
+import re
+from decimal import Decimal
 
-from django.db import transaction
-from django.db.models import Max
-from .models import Bill, BillItem, Payment, PaymentAllocation, PaymentDirection
+from django.db import IntegrityError, transaction
+from .models import Bill, BillItem, Customer, Payment, PaymentAllocation, PaymentDirection
 from apps.inventory.models import Product, StockMovement, MovementType, DocStatus
+
+
+def get_next_bill_number(year=None):
+    year = year or datetime.datetime.now().year
+    prefix = f"INV-{year}-"
+    pattern = re.compile(rf"^{re.escape(prefix)}(\d+)$")
+    max_sequence = 0
+
+    existing_numbers = (
+        Bill.objects
+        .filter(bill_number__startswith=prefix)
+        .select_for_update()
+        .values_list("bill_number", flat=True)
+    )
+    existing = set(existing_numbers)
+
+    for bill_number in existing:
+        match = pattern.match(bill_number)
+        if match:
+            max_sequence = max(max_sequence, int(match.group(1)))
+
+    sequence = max_sequence + 1
+    bill_number = f"{prefix}{sequence:04d}"
+    while bill_number in existing:
+        sequence += 1
+        bill_number = f"{prefix}{sequence:04d}"
+    return bill_number
 
 class BillItemSerializer(serializers.ModelSerializer):
     product_name = serializers.CharField(source="product.name", read_only=True)
@@ -89,27 +117,34 @@ class BillSerializer(serializers.ModelSerializer):
         paid_total = validated_data.get('paid_total', 0)
         due_total = grand_total - paid_total
 
-        # Generate Bill Number — format: INV-YYYY-NNNN
-        # Use the DB primary-key sequence (MAX id + 1) so we're never tripped up
-        # by any legacy / corrupted bill_number strings in the database.
-        year = datetime.datetime.now().year
-        max_id = Bill.objects.aggregate(max_id=Max('id'))['max_id'] or 0
-        seq = max_id + 1          # next sequential number (1-based)
-        bill_number = f"INV-{year}-{seq:04d}"
-
         # Remove payment_mode explicitly before calling create on the Bill model
         payment_mode = validated_data.pop('payment_mode', 'CASH')
 
-        # Create Bill
-        bill = Bill.objects.create(
-            bill_number=bill_number,
-            subtotal=subtotal,
-            tax_total=tax_total,
-            grand_total=grand_total,
-            due_total=due_total,
-            created_by=self.context["request"].user,
-            **validated_data
-        )
+        # Allocate a year-based number and retry if a concurrent request claims it.
+        bill = None
+        bill_number = None
+        for _ in range(100):
+            bill_number = get_next_bill_number()
+            try:
+                with transaction.atomic():
+                    bill = Bill.objects.create(
+                        bill_number=bill_number,
+                        subtotal=subtotal,
+                        tax_total=tax_total,
+                        grand_total=grand_total,
+                        due_total=due_total,
+                        created_by=self.context["request"].user,
+                        **validated_data
+                    )
+                break
+            except IntegrityError:
+                if not Bill.objects.filter(bill_number=bill_number).exists():
+                    raise
+
+        if bill is None:
+            raise serializers.ValidationError({
+                "bill_number": "Could not allocate a unique bill number. Please retry."
+            })
 
         # Update Customer balance
         customer = bill.customer
@@ -317,3 +352,129 @@ class SalesReturnSerializer(serializers.ModelSerializer):
                 )
 
         return sales_return
+
+    @transaction.atomic
+    def update(self, instance, validated_data):
+        instance = SalesReturn.objects.select_for_update().select_related("customer").get(pk=instance.pk)
+        items_data = validated_data.pop("items", None)
+
+        old_customer = instance.customer
+        new_customer = validated_data.get("customer", old_customer)
+        old_settlement = instance.settlement_mode
+        new_settlement = validated_data.get("settlement_mode", old_settlement)
+
+        if items_data is None:
+            total_amount = instance.total_amount
+            prepared_items = None
+        else:
+            total_amount = sum((item["quantity"] * item["rate"]) for item in items_data)
+            prepared_items = []
+
+        old_items = list(instance.items.select_related("product"))
+
+        if old_settlement == SettlementMode.DUE_ADJUSTMENT:
+            old_customer.current_due_balance += instance.total_amount
+            old_customer.save(update_fields=["current_due_balance"])
+
+        if prepared_items is not None:
+            old_sellable = {}
+            for old_item in old_items:
+                if old_item.condition == ReturnCondition.SELLABLE:
+                    old_sellable[old_item.product_id] = (
+                        old_sellable.get(old_item.product_id, Decimal("0")) + old_item.base_units
+                    )
+
+            product_ids = set(old_sellable)
+            product_ids.update(item["product"].pk for item in items_data)
+            products = Product.objects.select_for_update().filter(pk__in=product_ids).order_by("pk")
+            products_by_id = {product.pk: product for product in products}
+
+            new_sellable = {}
+            for item_data in items_data:
+                product = products_by_id[item_data["product"].pk]
+                base_units = product.to_base_units(item_data["quantity"], item_data["unit_type"])
+                prepared_item = {
+                    "product": product,
+                    "condition": item_data["condition"],
+                    "unit_type": item_data["unit_type"],
+                    "quantity": item_data["quantity"],
+                    "base_units": base_units,
+                    "rate": item_data["rate"],
+                    "line_total": item_data["quantity"] * item_data["rate"],
+                }
+                prepared_items.append(prepared_item)
+                if item_data["condition"] == ReturnCondition.SELLABLE:
+                    new_sellable[product.pk] = (
+                        new_sellable.get(product.pk, Decimal("0")) + base_units
+                    )
+
+            for product_id, product in products_by_id.items():
+                old_quantity = old_sellable.get(product_id, Decimal("0"))
+                new_quantity = new_sellable.get(product_id, Decimal("0"))
+                final_quantity = product.current_stock_base_units - old_quantity + new_quantity
+                if final_quantity < 0:
+                    raise serializers.ValidationError({
+                        "items": f"'{product.name}' does not have enough stock to apply this edit."
+                    })
+                product.current_stock_base_units = final_quantity
+                product.save(update_fields=["current_stock_base_units"])
+
+            for old_item in old_items:
+                if old_item.condition == ReturnCondition.SELLABLE:
+                    StockMovement.objects.create(
+                        product=products_by_id[old_item.product_id],
+                        movement_type=MovementType.CANCEL_RESTORE,
+                        quantity_base_units=-old_item.base_units,
+                        reference_id=f"RETURN:{instance.pk}",
+                        note="Sales return edit reversal",
+                        created_by=self.context["request"].user,
+                    )
+
+            for old_item in old_items:
+                old_item.delete()
+
+            instance._prefetched_objects_cache = {}
+
+        if new_settlement == SettlementMode.DUE_ADJUSTMENT:
+            locked_customers = Customer.objects.select_for_update().filter(
+                pk__in={old_customer.pk, new_customer.pk}
+            )
+            customers_by_id = {customer.pk: customer for customer in locked_customers}
+            customer = customers_by_id[new_customer.pk]
+            customer.current_due_balance -= total_amount
+            customer.save(update_fields=["current_due_balance"])
+        elif old_customer.pk != new_customer.pk:
+            # No customer balance effect for cash/UPI refunds unless the old record used due adjustment.
+            locked_customers = Customer.objects.select_for_update().filter(
+                pk__in={old_customer.pk, new_customer.pk}
+            )
+            customers_by_id = {customer.pk: customer for customer in locked_customers}
+
+        for field, value in validated_data.items():
+            setattr(instance, field, value)
+        instance.total_amount = total_amount
+        instance.save()
+
+        if prepared_items is not None:
+            for item_data in prepared_items:
+                SalesReturnItem.objects.create(sales_return=instance, **item_data)
+                if item_data["condition"] == ReturnCondition.SELLABLE:
+                    StockMovement.objects.create(
+                        product=item_data["product"],
+                        movement_type=MovementType.RETURN_SELLABLE,
+                        quantity_base_units=item_data["base_units"],
+                        reference_id=f"RETURN:{instance.pk}",
+                        note=instance.note,
+                        created_by=self.context["request"].user,
+                    )
+                else:
+                    StockMovement.objects.create(
+                        product=item_data["product"],
+                        movement_type=MovementType.RETURN_DAMAGED,
+                        quantity_base_units=0,
+                        reference_id=f"RETURN:{instance.pk}",
+                        note=instance.note,
+                        created_by=self.context["request"].user,
+                    )
+
+        return instance

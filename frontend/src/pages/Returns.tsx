@@ -1,10 +1,10 @@
-import { Plus, Search, RefreshCcw, X, Trash2, FileText } from 'lucide-react'
+import { Plus, Search, RefreshCcw, X, Trash2, FileText, Pencil } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import { api } from '../api'
 import type { Page, Product, Customer } from '../api'
 import { ErrorBox, PageHeader, Input, Select, Button, Card, Badge, Field } from '../components/ui'
-import { useNavigate } from 'react-router-dom'
+import { useNavigate, useLocation } from 'react-router-dom'
 
 interface SalesReturn {
   id: number
@@ -15,13 +15,25 @@ interface SalesReturn {
   total_amount: string
   note: string
   created_at: string
+  items?: {
+    id: number
+    product: number
+    product_name: string
+    condition: string
+    unit_type: string
+    quantity: string
+    rate: string
+  }[]
 }
 
 export default function Returns() {
   const navigate = useNavigate()
+  const location = useLocation()
   const [returns, setReturns] = useState<SalesReturn[]>([])
   const [search, setSearch] = useState('')
   const [showForm, setShowForm] = useState(false)
+  const [editingReturn, setEditingReturn] = useState<SalesReturn | null>(null)
+  const [editLoading, setEditLoading] = useState<number | null>(null)
   const [error, setError] = useState('')
 
   const [customers, setCustomers] = useState<Customer[]>([])
@@ -57,10 +69,32 @@ export default function Returns() {
     return () => clearTimeout(t)
   }, [load])
 
+  async function editReturn(id: number) {
+    setEditLoading(id)
+    setError('')
+    try {
+      const salesReturn = await api<SalesReturn>(`/billing/returns/${id}/`)
+      setEditingReturn(salesReturn)
+      setShowForm(true)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not load the return.')
+    } finally {
+      setEditLoading(null)
+    }
+  }
+
+  useEffect(() => {
+    const editId = (location.state as { editId?: number } | null)?.editId
+    if (editId) editReturn(editId)
+  }, [location.state])
+
   return (
     <div className="animate-in fade-in duration-300 pb-8">
       <PageHeader title="Sales Returns" subtitle="Process returned goods and adjust dues">
-        <Button size="sm" onClick={() => setShowForm(!showForm)}>
+        <Button size="sm" onClick={() => {
+          setShowForm(!showForm)
+          setEditingReturn(null)
+        }}>
           <Plus size={16} className={showForm ? 'rotate-45 transition-transform' : 'transition-transform'} />
           {showForm ? 'Cancel' : 'Process Return'}
         </Button>
@@ -72,10 +106,12 @@ export default function Returns() {
         {showForm && (
           <div className="animate-in slide-in-from-top-4 fade-in duration-300">
             <NewReturn
+              key={editingReturn?.id ?? 'new'}
               customers={customers}
               products={products}
-              onSaved={() => { setShowForm(false); load() }}
-              onCancel={() => setShowForm(false)}
+              salesReturn={editingReturn ?? undefined}
+              onSaved={() => { setShowForm(false); setEditingReturn(null); load() }}
+              onCancel={() => { setShowForm(false); setEditingReturn(null) }}
             />
           </div>
         )}
@@ -130,9 +166,21 @@ export default function Returns() {
                       ₹{parseFloat(r.total_amount).toFixed(2)}
                     </td>
                     <td className="px-4 py-2.5 text-center">
-                      <Button variant="ghost" size="sm" className="h-8 w-8 p-0" title="View Details" onClick={() => navigate(`/returns/${r.id}`)}>
-                        <FileText size={16} />
-                      </Button>
+                      <div className="flex items-center justify-center gap-2">
+                        <Button variant="ghost" size="sm" className="h-8 w-8 p-0" title="View Details" onClick={() => navigate(`/returns/${r.id}`)}>
+                          <FileText size={16} />
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          className="h-8 w-8 p-0 text-sky-600 hover:text-sky-700 hover:bg-sky-50"
+                          title="Edit Return"
+                          disabled={editLoading === r.id}
+                          onClick={() => editReturn(r.id)}
+                        >
+                          <Pencil size={16} />
+                        </Button>
+                      </div>
                     </td>
                   </tr>
                 ))}
@@ -155,19 +203,29 @@ export default function Returns() {
   )
 }
 
-function NewReturn({ customers, products, onSaved, onCancel }: {
+function NewReturn({ customers, products, salesReturn, onSaved, onCancel }: {
   customers: Customer[]
   products: Product[]
+  salesReturn?: SalesReturn
   onSaved: () => void
   onCancel: () => void
 }) {
-  const [customer, setCustomer] = useState('')
-  const [settlementMode, setSettlementMode] = useState('DUE_ADJUSTMENT')
-  const [note, setNote] = useState('')
+  const [customer, setCustomer] = useState(() => salesReturn ? String(salesReturn.customer) : '')
+  const [settlementMode, setSettlementMode] = useState(() => salesReturn?.settlement_mode ?? 'DUE_ADJUSTMENT')
+  const [note, setNote] = useState(() => salesReturn?.note ?? '')
 
-  const [items, setItems] = useState<{ id: number; product: string; condition: string; unit_type: string; quantity: string; rate: string }[]>([
-    { id: Date.now(), product: '', condition: 'SELLABLE', unit_type: 'BASE', quantity: '', rate: '' }
-  ])
+  const [items, setItems] = useState<{ id: number; product: string; condition: string; unit_type: string; quantity: string; rate: string }[]>(() =>
+    salesReturn?.items?.length
+      ? salesReturn.items.map(item => ({
+          id: item.id,
+          product: String(item.product),
+          condition: item.condition,
+          unit_type: item.unit_type,
+          quantity: item.quantity,
+          rate: item.rate
+        }))
+      : [{ id: Date.now(), product: '', condition: 'SELLABLE', unit_type: 'BASE', quantity: '', rate: '' }]
+  )
 
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -226,7 +284,10 @@ function NewReturn({ customers, products, onSaved, onCancel }: {
     }
 
     try {
-      await api('/billing/returns/', { method: 'POST', body })
+      await api(salesReturn ? `/billing/returns/${salesReturn.id}/` : '/billing/returns/', {
+        method: salesReturn ? 'PUT' : 'POST',
+        body
+      })
       onSaved()
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not save the return.')
@@ -239,8 +300,10 @@ function NewReturn({ customers, products, onSaved, onCancel }: {
     <Card className="p-5 border-amber-100 bg-amber-50/20">
       <div className="flex justify-between items-center mb-5">
         <div>
-          <h2 className="text-lg font-bold text-slate-900">Process Sales Return</h2>
-          <p className="text-xs text-slate-500 mt-0.5">Record items returned by a customer.</p>
+          <h2 className="text-lg font-bold text-slate-900">{salesReturn ? 'Edit Sales Return' : 'Process Sales Return'}</h2>
+          <p className="text-xs text-slate-500 mt-0.5">
+            {salesReturn ? 'Update this return bill and adjust stock and customer balance.' : 'Record items returned by a customer.'}
+          </p>
         </div>
         <Button variant="ghost" size="sm" onClick={onCancel} className="h-8 w-8 p-0 text-slate-400 hover:bg-slate-200">
           <X size={18} />
@@ -349,7 +412,7 @@ function NewReturn({ customers, products, onSaved, onCancel }: {
           </div>
 
           <Button size="lg" disabled={busy || !customer || items.length === 0}>
-            {busy ? 'Processing...' : 'Complete Return'}
+            {busy ? 'Saving...' : salesReturn ? 'Save Changes' : 'Complete Return'}
           </Button>
         </div>
       </form>

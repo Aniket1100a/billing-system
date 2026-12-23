@@ -39,7 +39,12 @@ class SyncPushView(APIView):
                 if result["status"] == "accepted":
                     accepted.append(record["sync_id"])
                 else:
-                    rejected.append({"sync_id": record["sync_id"], "status": result["status"]})
+                    rejection = {"sync_id": record["sync_id"], "status": result["status"]}
+                    if result.get("missing"):
+                        rejection["missing"] = result["missing"]
+                    if result.get("error"):
+                        rejection["error"] = str(result["error"])
+                    rejected.append(rejection)
             except Exception as exc:
                 rejected.append({"sync_id": record.get("sync_id"), "error": str(exc)})
 

@@ -78,6 +78,33 @@ def sync_payload(instance):
     }
 
 
+def reconcile_category_sync_id(old_sync_id, new_sync_id):
+    from .models import SyncOutbox
+
+    if str(old_sync_id) == str(new_sync_id):
+        return
+
+    retryable_statuses = [SyncOutbox.STATUS_PENDING, SyncOutbox.STATUS_FAILED]
+    now = timezone.now()
+    SyncOutbox.objects.filter(
+        model_label="inventory.category",
+        sync_id=old_sync_id,
+        status__in=retryable_statuses,
+    ).update(status=SyncOutbox.STATUS_SENT, sent_at=now, last_error="")
+
+    product_outbox = SyncOutbox.objects.filter(
+        model_label="inventory.product",
+        status__in=retryable_statuses,
+    )
+    for item in product_outbox:
+        envelope = item.payload if isinstance(item.payload, dict) else {}
+        payload = envelope.get("payload")
+        if isinstance(payload, dict) and str(payload.get("category")) == str(old_sync_id):
+            payload["category"] = str(new_sync_id)
+            item.payload = envelope
+            item.save(update_fields=["payload"])
+
+
 @transaction.atomic
 def apply_cloud_record(record):
     from .models import SyncConflict
@@ -87,15 +114,26 @@ def apply_cloud_record(record):
     incoming_version = int(record.get("sync_version", 1))
 
     current = model.objects.filter(sync_id=sync_id).first()
+    category_identity_match = False
+    if current is None and model._meta.label_lower == "inventory.category":
+        incoming_name = record.get("payload", {}).get("name")
+        if isinstance(incoming_name, str) and incoming_name.strip():
+            current = model.objects.filter(name__iexact=incoming_name).first()
+            category_identity_match = current is not None
+
     if current:
-        if current.sync_version > incoming_version:
+        if not category_identity_match and current.sync_version > incoming_version:
             SyncConflict.objects.create(
                 model_label=record["model"], sync_id=sync_id,
                 local_version=current.sync_version, cloud_version=incoming_version,
                 local_payload=serialize_instance(current), cloud_payload=record.get("payload", {}),
             )
             return {"status": "conflict", "sync_id": sync_id}
-        if current.sync_version == incoming_version and current.source_device != record.get("source_device", ""):
+        if (
+            not category_identity_match
+            and current.sync_version == incoming_version
+            and current.source_device != record.get("source_device", "")
+        ):
             if serialize_instance(current) != record.get("payload", {}):
                 SyncConflict.objects.create(
                     model_label=record["model"], sync_id=sync_id,
@@ -133,14 +171,23 @@ def apply_cloud_record(record):
         values["deleted_at"] = parse_datetime(deleted_at)
     else:
         values["deleted_at"] = None
-    values["sync_version"] = incoming_version
+    values["sync_version"] = (
+        max(current.sync_version, incoming_version)
+        if category_identity_match
+        else incoming_version
+    )
     values["source_device"] = record.get("source_device", "")
 
     if current:
+        old_sync_id = current.sync_id
         for name, value in values.items():
             setattr(current, name, value)
+        if category_identity_match:
+            current.sync_id = sync_id
         current._sync_applying = True
         current.save()
+        if category_identity_match:
+            reconcile_category_sync_id(old_sync_id, sync_id)
     else:
         instance = model(sync_id=sync_id, **values)
         instance._sync_applying = True

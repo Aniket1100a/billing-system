@@ -4,7 +4,7 @@ from rest_framework.test import APITestCase
 
 from apps.accounts.models import User
 
-from .models import Category, Product, StockMovement, Supplier
+from .models import Category, MovementType, Product, Purchase, StockMovement, Supplier
 
 
 class InventoryApiTests(APITestCase):
@@ -116,3 +116,128 @@ class InventoryApiTests(APITestCase):
                                {"name": "Other", "phone": "9876543210", "address": "Y"}, format="json")
         self.assertEqual(dup.status_code, 400)
         self.assertEqual(Supplier.objects.count(), 1)
+
+    def make_purchase(self, product_id, **extra):
+        supplier = Supplier.objects.create(name="Supplier A", phone="9876543210", address="Pune")
+        data = {
+            "supplier": supplier.id,
+            "supplier_bill_no": "SUP-001",
+            "purchase_date": "2026-01-02",
+            "paid_amount": "5.00",
+            "note": "Initial stock",
+            "items": [{
+                "product": product_id,
+                "unit_type": "BASE",
+                "quantity": "10",
+                "buying_price": "5.00",
+            }],
+        }
+        data.update(extra)
+        response = self.client.post("/api/inventory/purchases/", data, format="json")
+        self.assertEqual(response.status_code, 201, response.data)
+        return response.data, supplier
+
+    def test_purchase_can_be_edited_and_adjusts_stock_and_supplier_due(self):
+        product_id = self.make_product().data["id"]
+        purchase_data, supplier = self.make_purchase(product_id)
+        purchase_id = purchase_data["id"]
+
+        response = self.client.put(
+            f"/api/inventory/purchases/{purchase_id}/",
+            {
+                "supplier": supplier.id,
+                "supplier_bill_no": "SUP-002",
+                "purchase_date": "2026-01-03",
+                "paid_amount": "10.00",
+                "note": "Corrected bill",
+                "items": [{
+                    "product": product_id,
+                    "unit_type": "BASE",
+                    "quantity": "8",
+                    "buying_price": "6.00",
+                }],
+            },
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 200, response.data)
+        purchase = Purchase.objects.get(pk=purchase_id)
+        product = Product.objects.get(pk=product_id)
+        supplier.refresh_from_db()
+        self.assertEqual(purchase.supplier_bill_no, "SUP-002")
+        self.assertEqual(purchase.total_amount, Decimal("48.00"))
+        self.assertEqual(purchase.paid_amount, Decimal("10.00"))
+        self.assertEqual(purchase.due_amount, Decimal("38.00"))
+        self.assertEqual(product.current_stock_base_units, Decimal("8"))
+        self.assertEqual(supplier.current_due_balance, Decimal("38.00"))
+        self.assertEqual(purchase.items.count(), 1)
+        self.assertEqual(response.data["items"][0]["quantity"], "8.000")
+        self.assertEqual(
+            list(StockMovement.objects.filter(reference_id=f"PURCHASE:{purchase_id}").order_by("id").values_list(
+                "movement_type", "quantity_base_units"
+            )),
+            [
+                (MovementType.PURCHASE, Decimal("10.000")),
+                (MovementType.CANCEL_RESTORE, Decimal("-10.000")),
+                (MovementType.PURCHASE, Decimal("8.000")),
+            ],
+        )
+
+    def test_purchase_edit_cannot_make_stock_negative(self):
+        product_id = self.make_product().data["id"]
+        purchase_data, supplier = self.make_purchase(product_id)
+        product = Product.objects.get(pk=product_id)
+        Product.objects.filter(pk=product_id).update(current_stock_base_units=Decimal("2"))
+
+        response = self.client.put(
+            f"/api/inventory/purchases/{purchase_data['id']}/",
+            {
+                "supplier": supplier.id,
+                "supplier_bill_no": "SUP-001",
+                "purchase_date": "2026-01-02",
+                "paid_amount": "5.00",
+                "note": "Initial stock",
+                "items": [{
+                    "product": product_id,
+                    "unit_type": "BASE",
+                    "quantity": "1",
+                    "buying_price": "5.00",
+                }],
+            },
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 400)
+        product.refresh_from_db()
+        self.assertEqual(product.current_stock_base_units, Decimal("2"))
+        self.assertEqual(Purchase.objects.get(pk=purchase_data["id"]).total_amount, Decimal("50.00"))
+        self.assertEqual(StockMovement.objects.filter(
+            reference_id=f"PURCHASE:{purchase_data['id']}"
+        ).count(), 1)
+
+    def test_purchase_paid_amount_cannot_be_less_than_allocated_supplier_payments(self):
+        product_id = self.make_product().data["id"]
+        purchase_data, supplier = self.make_purchase(product_id)
+        Purchase.objects.filter(pk=purchase_data["id"]).update(paid_amount=Decimal("20.00"))
+        from .models import SupplierPayment, SupplierPaymentAllocation
+        from apps.billing.models import PaymentMode
+
+        payment = SupplierPayment.objects.create(
+            supplier=supplier,
+            amount=Decimal("15.00"),
+            mode=PaymentMode.CASH,
+        )
+        SupplierPaymentAllocation.objects.create(
+            payment=payment,
+            purchase_id=purchase_data["id"],
+            allocated_amount=Decimal("15.00"),
+        )
+
+        response = self.client.patch(
+            f"/api/inventory/purchases/{purchase_data['id']}/",
+            {"paid_amount": "10.00"},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(Purchase.objects.get(pk=purchase_data["id"]).paid_amount, Decimal("20.00"))

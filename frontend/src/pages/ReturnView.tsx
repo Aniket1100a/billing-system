@@ -1,4 +1,4 @@
-import { ArrowLeft } from 'lucide-react'
+import { ArrowLeft, Pencil } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
 import { api } from '../api'
@@ -28,6 +28,13 @@ export default function ReturnView() {
           <ArrowLeft size={16} className="mr-2" /> Back
         </Button>
         <h1 className="text-2xl font-bold tracking-tight text-slate-900">Return Receipt</h1>
+        <Button
+          size="sm"
+          className="ml-auto"
+          onClick={() => navigate('/returns', { state: { editId: ret.id } })}
+        >
+          <Pencil size={16} className="mr-2" /> Edit Return
+        </Button>
       </div>
 
       <Card className="w-full max-w-4xl mx-auto flex flex-col shadow-sm bg-white">

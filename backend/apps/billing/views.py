@@ -125,7 +125,7 @@ from .models import SalesReturn
 from .serializers import SalesReturnSerializer
 class SalesReturnViewSet(viewsets.ModelViewSet):
     serializer_class = SalesReturnSerializer
-    http_method_names = ["get", "post", "head", "options"]
+    http_method_names = ["get", "post", "put", "patch", "head", "options"]
 
     def get_queryset(self):
         qs = SalesReturn.objects.select_related("customer", "bill").prefetch_related("items__product")

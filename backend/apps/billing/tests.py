@@ -52,6 +52,17 @@ class BillPdfTests(APITestCase):
             due_total=0,
         )
 
+    def test_next_bill_number_is_based_on_invoice_sequence(self):
+        Bill.objects.create(
+            bill_number="INV-2026-0002",
+            customer=self.customer,
+            grand_total=50,
+        )
+
+        from .serializers import get_next_bill_number
+
+        self.assertEqual(get_next_bill_number(year=2026), "INV-2026-0003")
+
     def test_public_pdf_is_accessible_with_public_token(self):
         self.client.logout()
         res = self.client.get(f"/api/billing/public-bills/{self.bill.public_token}/pdf/")

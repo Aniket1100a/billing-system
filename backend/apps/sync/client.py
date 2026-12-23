@@ -52,6 +52,11 @@ def push_pending(device_id, batch_size=500):
 
     result = post_json("/api/sync/push/", {"device_id": device_id, "records": records})
     accepted_ids = {str(value) for value in result.get("accepted", [])}
+    rejected_by_id = {
+        str(rejection["sync_id"]): rejection
+        for rejection in result.get("rejected", [])
+        if isinstance(rejection, dict) and rejection.get("sync_id")
+    }
 
     device, _ = SyncDevice.objects.get_or_create(device_id=device_id, defaults={"name": "Local laptop"})
     device.last_pushed_at = timezone.now()
@@ -65,7 +70,17 @@ def push_pending(device_id, batch_size=500):
             item.last_error = ""
         else:
             item.status = SyncOutbox.STATUS_FAILED
-            item.last_error = result.get("message", "Cloud did not accept the record")
+            rejection = rejected_by_id.get(str(item.sync_id), {})
+            missing = rejection.get("missing")
+            if isinstance(missing, list) and missing:
+                item.last_error = "Cloud is waiting for related records: " + ", ".join(map(str, missing))
+            else:
+                item.last_error = str(
+                    rejection.get("error")
+                    or rejection.get("status")
+                    or result.get("message")
+                    or "Cloud did not accept the record"
+                )
         item.save(update_fields=["attempts", "status", "sent_at", "last_error"])
     return result
 
