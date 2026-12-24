@@ -204,6 +204,13 @@ def apply_cloud_record(record):
         instance = model(sync_id=sync_id, **values)
         instance._sync_applying = True
         instance.save()
+        auto_now_add_values = {
+            field.attname: values[field.name]
+            for field in model._meta.concrete_fields
+            if getattr(field, "auto_now_add", False) and field.name in values
+        }
+        if auto_now_add_values:
+            model.objects.filter(pk=instance.pk).update(**auto_now_add_values)
     return {"status": "accepted", "sync_id": sync_id}
 
 

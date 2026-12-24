@@ -1,9 +1,11 @@
 import uuid
+from datetime import datetime, timezone as datetime_timezone
 from unittest.mock import patch
 
 from django.test import override_settings
 from rest_framework.test import APITestCase
 
+from apps.billing.models import Bill, Customer
 from .client import push_pending
 from .models import SyncOutbox
 from .service import apply_cloud_record
@@ -11,6 +13,32 @@ from apps.inventory.models import Category
 
 
 class SyncRejectionTests(APITestCase):
+    def test_newly_synced_bill_keeps_incoming_created_at(self):
+        customer = Customer.objects.create(
+            name="Sync test customer",
+            phone="9999999999",
+            address="Test address",
+        )
+        bill_created_at = datetime(2026, 12, 17, 8, 30, tzinfo=datetime_timezone.utc)
+        bill_sync_id = uuid.uuid4()
+
+        result = apply_cloud_record({
+            "model": "billing.bill",
+            "sync_id": str(bill_sync_id),
+            "sync_version": 1,
+            "source_device": "cloud-device",
+            "payload": {
+                "bill_number": "SYNC-TEST-1",
+                "is_gst": False,
+                "customer": str(customer.sync_id),
+                "created_at": bill_created_at.isoformat(),
+            },
+        })
+
+        bill = Bill.objects.get(sync_id=bill_sync_id)
+        self.assertEqual(result["status"], "accepted")
+        self.assertEqual(bill.created_at, bill_created_at)
+
     def test_same_name_category_adopts_incoming_sync_id_and_relinks_outbox(self):
         category = Category.objects.create(name="Tape")
         old_sync_id = category.sync_id
